@@ -3,9 +3,9 @@
 A phone-first web table for a family's bid euchre game: join by link, take a seat, and the app deals, enforces the rules and keeps score. Use they/them for Dan.
 
 ## Status
-Planning only; nothing is built. Read `docs/spec.md` and `docs/rules.md` first.
+Slice 1, the rules engine, is in `engine/` (PR in review; see ADR 0006). Read `docs/spec.md` and `docs/rules.md` first.
 
-Next: slice 1, the rules engine (spec §6), once PR #1 is merged. Dan picks this up when they like; it has no place in a queue.
+Next: slice 2, the server and protocol (spec §6). Dan picks this up when they like; it has no place in a queue.
 
 ## How we work
 - Pull requests only. Never push to `main`. Merged PRs are the project's record.
