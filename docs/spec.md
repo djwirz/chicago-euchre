@@ -44,4 +44,4 @@ Stretch, after slice 5: computer players. A sound one is a project of its own.
 2. Where is a game stored so a restart keeps it, at no cost? Crapless keeps tables in memory only, which is not enough for a long game. Decide in slice 4, with an ADR.
 3. Which host?
 4. When someone leaves for good, can another person take the seat and hand?
-5. In the alone swap, does the bidder choose discards before seeing the cards coming in (`rules.md`, to check, item 5)? Ask before slice 1.
+5. ~~In the alone swap, does the bidder choose discards before seeing the cards coming in?~~ Answered by Dan on 2026-12-15: they see every card first, then discard. Each partner chooses what to pass over. Recorded in `rules.md`.

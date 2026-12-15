@@ -13,7 +13,7 @@ It is a double deck game at both sizes.
 - **40 cards:** two each of 10, J, Q, K, A in every suit.
 - **60 cards:** the 40, plus two each of 9 and 8 in every suit, plus one 7 of each suit.
 
-Teammates and opponents sit alternately. The whole deck is dealt: there is no kitty.
+Teammates and opponents sit alternately. The whole deck is dealt: there is no kitty. The deal passes to the left after every hand.
 
 ## Bidding
 - Each player gets one turn to bid or pass.
@@ -43,7 +43,7 @@ Other suits run A, K, Q, J, 10, then 9, 8, 7 with six players. The suit that len
 - There are 10 tricks.
 
 ## Going alone
-The bidder plays without their partners and must take all 10 tricks.
+The bidder plays without their partners and must take all 10 tricks. Each partner chooses which cards to pass over, and sits out. The bidder sees every card they receive, then chooses their discards (the swap comes first, then the discard).
 
 | Players | What the bidder receives | Bidder discards | Who sits out |
 |---|---|---|---|
@@ -56,7 +56,7 @@ The bidder plays without their partners and must take all 10 tricks.
 | Bid made | scores the bid; extra tricks add nothing | 1 point per trick taken |
 | Bid missed (bumped) | loses the bid | 1 point per trick taken |
 | Alone made | 20 | |
-| Alone missed | loses 20 | |
+| Alone missed | loses 20 | 1 point per trick taken |
 
 Example: a team bids six and takes eight. It scores 6, and the other team scores 2.
 
@@ -74,4 +74,3 @@ The rules above state our best current answer for each.
 2. Is alone worth 20, and does a missed one lose 20?
 3. Do the defenders score a point for every trick they take, on every hand?
 4. Does alone outrank a bid of 10?
-5. With alone, does the bidder pick their discards before seeing the cards coming in?
