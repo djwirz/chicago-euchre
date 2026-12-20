@@ -3,9 +3,9 @@
 A phone-first web table for a family's bid euchre game: join by link, take a seat, and the app deals, enforces the rules and keeps score. Use they/them for Dan.
 
 ## Status
-Slice 1, the rules engine, is in `engine/` (ADR 0006). Slice 2, the server and protocol, is in `server/` (PR in review; ADRs 0007, 0008, `docs/protocol.md`). Read `docs/spec.md` and `docs/rules.md` first.
+Slice 1, the rules engine, is in `engine/` (ADR 0006). Slice 2, the server and protocol, is in `server/` (ADRs 0007, 0008, `docs/protocol.md`). Slice 3 is two PRs: A deploys the server to Render's free tier (ADR 0009, `render.yaml`, `docs/runbook.md`), B is the phone page in `web/`. Read `docs/spec.md` and `docs/rules.md` first.
 
-Next: slice 3, the table on a phone (spec §6). Dan picks this up when they like; it has no place in a queue.
+Next: slice 3B, the phone page, once the Render service exists and Dan has said so (creating it is Dan's step). Dan picks this up when they like; it has no place in a queue.
 
 ## How we work
 - Pull requests only. Never push to `main`. Merged PRs are the project's record.

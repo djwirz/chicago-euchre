@@ -1,0 +1,14 @@
+# Render Blueprint (ADR 0009). One free instance: tables live in its memory.
+# Not yet tried on Render: it is checked against Render's docs (read December 2026).
+services:
+  - type: web
+    name: chicago-euchre
+    runtime: python
+    plan: free
+    branch: main
+    autoDeployTrigger: checksPass
+    # No rootDir: a change to engine/, server/ or web/ should each redeploy. uv is installed
+    # by hand because Render only adds it when uv.lock is at the repo root, and ours is in server/.
+    buildCommand: pip install --quiet uv==0.13.9 && cd server && uv sync --locked --no-dev
+    startCommand: cd server && .venv/bin/uvicorn chicago_euchre_server.main:app --host 0.0.0.0 --port $PORT --ws-max-size 4096
+    healthCheckPath: /healthz
