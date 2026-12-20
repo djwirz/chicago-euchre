@@ -1,0 +1,846 @@
+{
+  "$defs": {
+    "Bid": {
+      "additionalProperties": false,
+      "properties": {
+        "alone": {
+          "title": "Alone",
+          "type": "boolean"
+        },
+        "tricks": {
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Tricks",
+          "type": "integer"
+        },
+        "trump": {
+          "anyOf": [
+            {
+              "enum": [
+                "C",
+                "D",
+                "H",
+                "S"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Trump"
+        }
+      },
+      "required": [
+        "tricks",
+        "trump",
+        "alone"
+      ],
+      "title": "Bid",
+      "type": "object"
+    },
+    "BidEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "bid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seat": {
+          "maximum": 7,
+          "minimum": 0,
+          "title": "Seat",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seat",
+        "bid"
+      ],
+      "title": "BidEntry",
+      "type": "object"
+    },
+    "Card": {
+      "additionalProperties": false,
+      "properties": {
+        "rank": {
+          "maximum": 14,
+          "minimum": 7,
+          "title": "Rank",
+          "type": "integer"
+        },
+        "suit": {
+          "enum": [
+            "C",
+            "D",
+            "H",
+            "S"
+          ],
+          "title": "Suit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rank",
+        "suit"
+      ],
+      "title": "Card",
+      "type": "object"
+    },
+    "Contract": {
+      "additionalProperties": false,
+      "properties": {
+        "bid": {
+          "$ref": "#/$defs/Bid"
+        },
+        "seat": {
+          "maximum": 7,
+          "minimum": 0,
+          "title": "Seat",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seat",
+        "bid"
+      ],
+      "title": "Contract",
+      "type": "object"
+    },
+    "Discard": {
+      "additionalProperties": false,
+      "properties": {
+        "cards": {
+          "items": {
+            "$ref": "#/$defs/Card"
+          },
+          "maxItems": 8,
+          "title": "Cards",
+          "type": "array"
+        },
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "move": {
+          "minimum": 0,
+          "title": "Move",
+          "type": "integer"
+        },
+        "type": {
+          "const": "discard",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "move",
+        "cards"
+      ],
+      "title": "Discard",
+      "type": "object"
+    },
+    "Give": {
+      "additionalProperties": false,
+      "properties": {
+        "cards": {
+          "items": {
+            "$ref": "#/$defs/Card"
+          },
+          "maxItems": 8,
+          "title": "Cards",
+          "type": "array"
+        },
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "move": {
+          "minimum": 0,
+          "title": "Move",
+          "type": "integer"
+        },
+        "type": {
+          "const": "give",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "move",
+        "cards"
+      ],
+      "title": "Give",
+      "type": "object"
+    },
+    "Hello": {
+      "additionalProperties": false,
+      "description": "The first message on a connection.",
+      "properties": {
+        "name": {
+          "maxLength": 12,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f]*\\S[^\\x00-\\x1f\\x7f]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "table": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{12,32}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Table"
+        },
+        "token": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Token"
+        },
+        "type": {
+          "const": "hello",
+          "title": "Type",
+          "type": "string"
+        },
+        "v": {
+          "title": "V",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "token",
+        "table",
+        "name"
+      ],
+      "title": "Hello",
+      "type": "object"
+    },
+    "LastHand": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Contract"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deltas": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Deltas",
+          "type": "array"
+        },
+        "made": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Made"
+        },
+        "thrown_in": {
+          "title": "Thrown In",
+          "type": "boolean"
+        },
+        "tricks": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Tricks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "thrown_in",
+        "contract",
+        "tricks",
+        "made",
+        "deltas"
+      ],
+      "title": "LastHand",
+      "type": "object"
+    },
+    "Leave": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "leave",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "title": "Leave",
+      "type": "object"
+    },
+    "LegalMove": {
+      "additionalProperties": false,
+      "description": "Something you may do now. `give` and `discard` mean: choose exactly `count` cards.",
+      "properties": {
+        "bid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "card": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Card"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Count"
+        },
+        "kind": {
+          "enum": [
+            "bid",
+            "pass",
+            "play",
+            "give",
+            "discard"
+          ],
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "bid",
+        "card",
+        "count"
+      ],
+      "title": "LegalMove",
+      "type": "object"
+    },
+    "Pass": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "move": {
+          "minimum": 0,
+          "title": "Move",
+          "type": "integer"
+        },
+        "type": {
+          "const": "pass",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "move"
+      ],
+      "title": "Pass",
+      "type": "object"
+    },
+    "PlaceBid": {
+      "additionalProperties": false,
+      "properties": {
+        "bid": {
+          "$ref": "#/$defs/Bid"
+        },
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "move": {
+          "minimum": 0,
+          "title": "Move",
+          "type": "integer"
+        },
+        "type": {
+          "const": "bid",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "move",
+        "bid"
+      ],
+      "title": "PlaceBid",
+      "type": "object"
+    },
+    "Play": {
+      "additionalProperties": false,
+      "properties": {
+        "card": {
+          "$ref": "#/$defs/Card"
+        },
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "move": {
+          "minimum": 0,
+          "title": "Move",
+          "type": "integer"
+        },
+        "type": {
+          "const": "play",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "move",
+        "card"
+      ],
+      "title": "Play",
+      "type": "object"
+    },
+    "Rejected": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "stale",
+            "illegal",
+            "not_started"
+          ],
+          "title": "Code",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "type": {
+          "const": "rejected",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "code",
+        "reason"
+      ],
+      "title": "Rejected",
+      "type": "object"
+    },
+    "SeatInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "away": {
+          "title": "Away",
+          "type": "boolean"
+        },
+        "cards": {
+          "title": "Cards",
+          "type": "integer"
+        },
+        "dealer": {
+          "title": "Dealer",
+          "type": "boolean"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Name"
+        },
+        "seat": {
+          "maximum": 7,
+          "minimum": 0,
+          "title": "Seat",
+          "type": "integer"
+        },
+        "sitting_out": {
+          "title": "Sitting Out",
+          "type": "boolean"
+        },
+        "team": {
+          "title": "Team",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seat",
+        "team",
+        "name",
+        "away",
+        "cards",
+        "sitting_out",
+        "dealer"
+      ],
+      "title": "SeatInfo",
+      "type": "object"
+    },
+    "TrickPlay": {
+      "additionalProperties": false,
+      "properties": {
+        "card": {
+          "$ref": "#/$defs/Card"
+        },
+        "seat": {
+          "maximum": 7,
+          "minimum": 0,
+          "title": "Seat",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seat",
+        "card"
+      ],
+      "title": "TrickPlay",
+      "type": "object"
+    },
+    "View": {
+      "additionalProperties": false,
+      "description": "The whole table as one seat may see it. Replace what you had.",
+      "properties": {
+        "ack": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ack"
+        },
+        "acting": {
+          "items": {
+            "maximum": 7,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": "Acting",
+          "type": "array"
+        },
+        "bidding": {
+          "items": {
+            "$ref": "#/$defs/BidEntry"
+          },
+          "title": "Bidding",
+          "type": "array"
+        },
+        "contract": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Contract"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dealer": {
+          "anyOf": [
+            {
+              "maximum": 7,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Dealer"
+        },
+        "hand": {
+          "items": {
+            "$ref": "#/$defs/Card"
+          },
+          "title": "Hand",
+          "type": "array"
+        },
+        "hand_number": {
+          "title": "Hand Number",
+          "type": "integer"
+        },
+        "high_bid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Contract"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_hand": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LastHand"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_trick": {
+          "items": {
+            "$ref": "#/$defs/TrickPlay"
+          },
+          "title": "Last Trick",
+          "type": "array"
+        },
+        "last_trick_winner": {
+          "anyOf": [
+            {
+              "maximum": 7,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Last Trick Winner"
+        },
+        "legal": {
+          "items": {
+            "$ref": "#/$defs/LegalMove"
+          },
+          "title": "Legal",
+          "type": "array"
+        },
+        "move": {
+          "minimum": 0,
+          "title": "Move",
+          "type": "integer"
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Notice"
+        },
+        "phase": {
+          "enum": [
+            "waiting",
+            "bid",
+            "give",
+            "discard",
+            "play",
+            "over"
+          ],
+          "title": "Phase",
+          "type": "string"
+        },
+        "players": {
+          "items": {
+            "$ref": "#/$defs/SeatInfo"
+          },
+          "title": "Players",
+          "type": "array"
+        },
+        "ref": {
+          "title": "Ref",
+          "type": "string"
+        },
+        "scores": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Scores",
+          "type": "array"
+        },
+        "table": {
+          "pattern": "^[A-Za-z0-9_-]{12,32}$",
+          "title": "Table",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "integer"
+        },
+        "token": {
+          "title": "Token",
+          "type": "string"
+        },
+        "trick": {
+          "items": {
+            "$ref": "#/$defs/TrickPlay"
+          },
+          "title": "Trick",
+          "type": "array"
+        },
+        "type": {
+          "const": "view",
+          "title": "Type",
+          "type": "string"
+        },
+        "v": {
+          "title": "V",
+          "type": "integer"
+        },
+        "winner": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Winner"
+        },
+        "you": {
+          "maximum": 7,
+          "minimum": 0,
+          "title": "You",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "token",
+        "table",
+        "ref",
+        "you",
+        "ack",
+        "notice",
+        "move",
+        "phase",
+        "hand_number",
+        "hand",
+        "legal",
+        "acting",
+        "dealer",
+        "scores",
+        "target",
+        "high_bid",
+        "bidding",
+        "contract",
+        "trick",
+        "last_trick",
+        "last_trick_winner",
+        "players",
+        "last_hand",
+        "winner"
+      ],
+      "title": "View",
+      "type": "object"
+    }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/$defs/Hello"
+    },
+    {
+      "$ref": "#/$defs/PlaceBid"
+    },
+    {
+      "$ref": "#/$defs/Pass"
+    },
+    {
+      "$ref": "#/$defs/Give"
+    },
+    {
+      "$ref": "#/$defs/Discard"
+    },
+    {
+      "$ref": "#/$defs/Play"
+    },
+    {
+      "$ref": "#/$defs/Leave"
+    },
+    {
+      "$ref": "#/$defs/View"
+    },
+    {
+      "$ref": "#/$defs/Rejected"
+    }
+  ]
+}
