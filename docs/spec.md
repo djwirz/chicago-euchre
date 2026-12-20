@@ -41,7 +41,7 @@ Stretch, after slice 5: computer players. A sound one is a project of its own.
 
 ## 7. Open questions
 1. ~~Is it played mostly from different places or around one table?~~ To start, everyone plays in the same place and nobody leaves mid-game (Dan, 2026-12-21). Rejoin stays, but showing who is away is not needed yet.
-2. Where is a game stored so a restart keeps it, at no cost? Crapless keeps tables in memory only, which is not enough for a long game. Decide in slice 4, with an ADR.
+2. ~~Where is a game stored so a restart keeps it, at no cost?~~ An event log in Postgres on Neon's free plan, replayed after a restart (ADR 0010). Built in slice 4.
 3. ~~Which host?~~ Render's free tier, like Crapless (ADR 0009). AWS, with Dan's small credit, is the option if the game catches on.
 4. ~~When someone leaves for good, can another person take the seat and hand?~~ Yes, anyone with the link, with the same hand and score (Dan, 2026-12-20; ADR 0008).
 5. ~~In the alone swap, does the bidder choose discards before seeing the cards coming in?~~ Answered by Dan on 2026-12-15: they see every card first, then discard. Each partner chooses what to pass over. Recorded in `rules.md`.
