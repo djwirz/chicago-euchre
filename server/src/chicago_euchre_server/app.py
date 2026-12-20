@@ -1,0 +1,217 @@
+"""The FastAPI app: one WebSocket and a health check (docs/protocol.md)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import sys
+from contextlib import suppress
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
+
+from . import messages
+from .tables import Bucket, Busy, NoSuchTable, Player, Table, TableFull, Tables, event, log
+
+MAX_MESSAGE = 4096
+HELLO_SECONDS = 10.0
+MAX_CONNECTIONS = 200
+BURST = 30
+PER_SECOND = 10.0
+QUEUE = 64
+
+# WebSocket close codes. 4000 and up are ours; docs/protocol.md lists them.
+UNSUPPORTED_DATA = 1003
+POLICY = 1008
+TOO_BIG = 1009
+TRY_LATER = 1013
+WRONG_VERSION = 4000
+TAKEN_OVER = 4001
+LEFT = 4002
+TABLE_FULL = 4003
+NO_SUCH_TABLE = 4004
+
+
+class Close(Exception):
+    def __init__(self, code: int, reason: str) -> None:
+        super().__init__(reason)
+        self.code = code
+        self.reason = reason
+
+
+class Connection:
+    """One socket's outbox. A slow phone fills its own queue and holds nobody else up."""
+
+    def __init__(self, socket: WebSocket) -> None:
+        self.socket = socket
+        self.outbox: asyncio.Queue[str | Close] = asyncio.Queue(QUEUE)
+        self.closing = False
+
+    def send(self, message: messages.View | messages.Rejected) -> None:
+        self._put(message.model_dump_json())
+
+    def close(self, code: int, reason: str) -> None:
+        self._put(Close(code, reason))
+        self.closing = True
+
+    def _put(self, item: str | Close) -> None:
+        if self.closing:
+            return
+        try:
+            self.outbox.put_nowait(item)
+        except asyncio.QueueFull:
+            # Too far behind to catch up. Drop what is waiting and let it reconnect.
+            while not self.outbox.empty():
+                self.outbox.get_nowait()
+            self.outbox.put_nowait(Close(TRY_LATER, "fell behind"))
+            self.closing = True
+
+    async def write(self) -> None:
+        with suppress(RuntimeError, WebSocketDisconnect):
+            while True:
+                item = await self.outbox.get()
+                if isinstance(item, Close):
+                    await self.socket.close(item.code, item.reason)
+                    return
+                await self.socket.send_text(item)
+
+
+def broadcast(table: Table, *, asker: Player | None = None, ack: str | None = None) -> None:
+    """Send each connected player their own view. Nobody is ever sent the whole table."""
+    for player in table.players.values():
+        if isinstance(player.connection, Connection):
+            player.connection.send(table.view(player, ack=ack if player is asker else None))
+
+
+async def _receive(socket: WebSocket) -> messages.ClientMessageType:
+    frame = await socket.receive()
+    if frame["type"] == "websocket.disconnect":
+        raise WebSocketDisconnect(frame.get("code", 1000))
+    text = frame.get("text")
+    if text is None:
+        raise Close(UNSUPPORTED_DATA, "text messages only")
+    if len(text) > MAX_MESSAGE:
+        raise Close(TOO_BIG, "message too big")
+    try:
+        return messages.client_message.validate_json(text)
+    except ValidationError:
+        raise Close(POLICY, "not a protocol message") from None
+
+
+def create_app(
+    *, tables: Tables | None = None, burst: int = BURST, per_second: float = PER_SECOND
+) -> FastAPI:
+    _log_to_stdout()
+    registry = tables if tables is not None else Tables()
+    open_sockets: set[WebSocket] = set()
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.get("/healthz")
+    def healthz() -> dict[str, int | str]:
+        return {"status": "ok", **registry.stats()}
+
+    async def hello(socket: WebSocket) -> messages.Hello:
+        try:
+            first = await asyncio.wait_for(_receive(socket), HELLO_SECONDS)
+        except TimeoutError:
+            raise Close(POLICY, "no hello") from None
+        except Close as close:
+            if close.code == POLICY:  # an older client's hello lacks fields we need
+                raise Close(WRONG_VERSION, "protocol version not supported") from None
+            raise
+        if not isinstance(first, messages.Hello):
+            raise Close(POLICY, "hello comes first")
+        if first.v != messages.VERSION:
+            raise Close(WRONG_VERSION, "protocol version not supported")
+        return first
+
+    async def play(socket: WebSocket, connection: Connection, table: Table, player: Player) -> None:
+        limit = Bucket(burst, per_second)
+        while True:
+            message = await _receive(socket)
+            if not limit.allow():
+                raise Close(POLICY, "too many messages")
+            if isinstance(message, messages.Hello):
+                raise Close(POLICY, "already said hello")
+            if player.connection is not connection:
+                raise Close(TAKEN_OVER, "opened somewhere else")
+            table.last_seen = registry.clock()
+            before = table.move
+            refused = table.handle(player, message)
+            if refused:
+                registry.counts["rejected"] += 1
+                connection.send(refused)
+            elif table.players.get(player.seat) is not player:
+                broadcast(table)
+                raise Close(LEFT, "you left the table")
+            else:
+                if table.move != before:
+                    registry.counts["moves"] += 1
+                broadcast(table, asker=player, ack=message.id)
+
+    @app.websocket("/ws")
+    async def ws(socket: WebSocket) -> None:
+        await socket.accept()
+        if len(open_sockets) >= MAX_CONNECTIONS:
+            await socket.close(TRY_LATER, "server busy")
+            return
+        open_sockets.add(socket)
+        connection = Connection(socket)
+        writer: asyncio.Task[None] | None = None
+        table: Table | None = None
+        player: Player | None = None
+        try:
+            first = await hello(socket)
+            try:
+                table, player, notice = registry.sit(first.table, first.token, first.name)
+            except NoSuchTable:
+                raise Close(NO_SUCH_TABLE, "no such table") from None
+            except TableFull:
+                raise Close(TABLE_FULL, "the table is full") from None
+            except Busy:
+                raise Close(TRY_LATER, "no room just now") from None
+
+            # One connection per seat. Take the seat first, then tell the old one to go.
+            previous = table.connect(player, connection)
+            if isinstance(previous, Connection):
+                previous.close(TAKEN_OVER, "opened somewhere else")
+            writer = asyncio.create_task(connection.write())
+            event("connected", table=table.ref, seat=player.seat)
+            connection.send(table.view(player, notice=notice))
+            for other in table.players.values():
+                if other is not player and isinstance(other.connection, Connection):
+                    other.connection.send(table.view(other))
+            await play(socket, connection, table, player)
+        except Close as close:
+            event("closed", table=table and table.ref, code=close.code, why=close.reason)
+            if writer:
+                connection.close(close.code, close.reason)
+                await writer
+            else:
+                with suppress(RuntimeError, WebSocketDisconnect):
+                    await socket.close(close.code, close.reason)
+        except WebSocketDisconnect:
+            if player:
+                registry.counts["disconnects"] += 1
+            event("disconnected", table=table and table.ref, seat=player and player.seat)
+        except Exception:
+            registry.counts["errors"] += 1
+            log.exception("error on table %s", table and table.ref)
+            raise
+        finally:
+            open_sockets.discard(socket)
+            if writer:
+                writer.cancel()
+            gone = table and player and table.disconnect(player, connection)
+            if table and player and gone and table.players.get(player.seat) is player:
+                broadcast(table)
+
+    return app
+
+
+def _log_to_stdout() -> None:
+    if not log.handlers:
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        log.addHandler(handler)
+        log.setLevel(logging.INFO)

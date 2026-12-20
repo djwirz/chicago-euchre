@@ -3,9 +3,9 @@
 A phone-first web table for a family's bid euchre game: join by link, take a seat, and the app deals, enforces the rules and keeps score. Use they/them for Dan.
 
 ## Status
-Slice 1, the rules engine, is in `engine/` (PR in review; see ADR 0006). Read `docs/spec.md` and `docs/rules.md` first.
+Slice 1, the rules engine, is in `engine/` (ADR 0006). Slice 2, the server and protocol, is in `server/` (PR in review; ADRs 0007, 0008, `docs/protocol.md`). Read `docs/spec.md` and `docs/rules.md` first.
 
-Next: slice 2, the server and protocol (spec §6). Dan picks this up when they like; it has no place in a queue.
+Next: slice 3, the table on a phone (spec §6). Dan picks this up when they like; it has no place in a queue.
 
 ## How we work
 - Pull requests only. Never push to `main`. Merged PRs are the project's record.
@@ -24,6 +24,7 @@ Next: slice 2, the server and protocol (spec §6). Dan picks this up when they l
 - Target depth: deployed, tests and CI, ADRs, observability.
 - Numbers in docs: honest estimates in words, never false precision.
 - Check current library and host docs before writing code. Don't rely on memory.
+- Checks: in `engine/` and `server/`, `uv run ruff check`, `uv run ruff format --check`, `uv run mypy`, `uv run pytest`. After changing a protocol message, run `uv run python scripts/protocol_schema.py` in `server/`.
 
 ## Invariants: never break these
 1. **Hidden hands:** a player is only ever sent their own cards and the cards already played face up.
