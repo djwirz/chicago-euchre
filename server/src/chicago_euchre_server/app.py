@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import sys
 from contextlib import suppress
+from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from . import messages
@@ -19,6 +23,16 @@ MAX_CONNECTIONS = 200
 BURST = 30
 PER_SECOND = 10.0
 QUEUE = 64
+
+# The built page, found from the repository root whatever the working directory is.
+DEFAULT_STATIC = Path(__file__).resolve().parents[3] / "web" / "dist"
+PLACEHOLDER = (
+    "<!doctype html><html lang=en><meta charset=utf-8>"
+    "<meta name=viewport content='width=device-width,initial-scale=1'>"
+    "<title>Chicago euchre</title>"
+    "<body style='font:16px system-ui;margin:2rem'>"
+    "<h1>Chicago euchre</h1><p>The server is running. The table is not built yet.</p>"
+)
 
 # WebSocket close codes. 4000 and up are ours; docs/protocol.md lists them.
 UNSUPPORTED_DATA = 1003
@@ -99,7 +113,11 @@ async def _receive(socket: WebSocket) -> messages.ClientMessageType:
 
 
 def create_app(
-    *, tables: Tables | None = None, burst: int = BURST, per_second: float = PER_SECOND
+    *,
+    tables: Tables | None = None,
+    burst: int = BURST,
+    per_second: float = PER_SECOND,
+    static: Path | None = None,
 ) -> FastAPI:
     _log_to_stdout()
     registry = tables if tables is not None else Tables()
@@ -205,6 +223,16 @@ def create_app(
             gone = table and player and table.disconnect(player, connection)
             if table and player and gone and table.players.get(player.seat) is player:
                 broadcast(table)
+
+    # Last, so that /ws and /healthz win. The page comes from this same server (ADR 0009).
+    page = static or Path(os.environ.get("CHICAGO_STATIC", DEFAULT_STATIC))
+    if page.is_dir():
+        app.mount("/", StaticFiles(directory=page, html=True), name="page")
+    else:
+
+        @app.get("/", response_class=HTMLResponse)
+        def placeholder() -> str:
+            return PLACEHOLDER
 
     return app
 
