@@ -3,13 +3,13 @@
 import random
 from dataclasses import replace
 
-from chicago_euchre import Card, Phase, State
+from chicago_euchre import FOUR, Card, Deal, Phase, State, apply, new_game
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from chicago_euchre_server.views import Occupant, PublicLog, view_for
 
-from .helpers import random_state
+from .helpers import random_action, random_state
 
 OCCUPANTS: list[Occupant | None] = [Occupant(f"p{i}", True) for i in range(4)]
 
@@ -108,3 +108,38 @@ def test_before_the_game_starts_a_view_holds_no_cards() -> None:
         ref="r",
     )
     assert v.phase == "waiting" and v.hand == [] and v.legal == []
+
+
+def test_the_last_trick_of_a_hand_is_still_there_after_the_next_deal() -> None:
+    """The server deals at once, so the tenth trick has to survive the deal to be seen at all."""
+    rng = random.Random(5)
+    state = new_game(FOUR)
+    log = PublicLog()
+    for _ in range(3000):
+        action = random_action(state, rng)
+        before = (list(log.last_trick), log.last_trick_winner)
+        state, events = apply(state, action)
+        log.record(events, state)
+        if isinstance(action, Deal) and log.hand_number > 1:
+            assert len(before[0]) >= 3  # four cards, or three when a partner sits out
+            assert before[1] is not None
+            assert (log.last_trick, log.last_trick_winner) == before
+            seen = view_for(
+                state,
+                0,
+                occupants=OCCUPANTS,
+                log=log,
+                move=1,
+                token="t",
+                table="T" * 22,
+                ref="ref",
+            )
+            assert seen.last_trick == before[0] and seen.last_trick_winner == before[1]
+            assert seen.trick == []  # nothing has been played in the new hand yet
+            return
+    raise AssertionError("no second hand was dealt")
+
+
+def test_a_new_game_starts_with_no_last_trick() -> None:
+    log = PublicLog()
+    assert log.last_trick == [] and log.last_trick_winner is None
