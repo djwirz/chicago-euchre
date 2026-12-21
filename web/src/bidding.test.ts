@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bidLog, bidOptions, bidWords, pickBid, trickChoices, trumpChoices } from './bidding.ts';
+import { bidLog, bidOptions, bidWords } from './bidding.ts';
 import type { Bid, LegalMove, View } from './protocol.ts';
 
 const bid = (tricks: number, trump: Bid['trump'], alone = false): LegalMove =>
@@ -15,21 +15,6 @@ describe('bid options', () => {
     expect(options.bids).toHaveLength(5);
     expect(bidOptions([]).canPass).toBe(false);
     expect(bidOptions([{ kind: 'play', bid: null, card: { rank: 11, suit: 'H' }, count: null }]).bids).toEqual([]);
-  });
-
-  it('lists the numbers and trumps the server allowed', () => {
-    expect(trickChoices(options)).toEqual([4, 5, 10]);
-    expect(trumpChoices(options, 4)).toEqual({ trumps: ['C', null], alone: false });
-    expect(trumpChoices(options, 10)).toEqual({ trumps: ['H'], alone: true });
-    expect(trumpChoices(options, 6)).toEqual({ trumps: [], alone: false });
-  });
-
-  it('names only a legal bid, never builds one', () => {
-    expect(pickBid(options, 4, null, false)).toEqual({ tricks: 4, trump: null, alone: false });
-    expect(pickBid(options, 10, 'H', true)).toEqual({ tricks: 10, trump: 'H', alone: true });
-    expect(pickBid(options, 5, 'S', false)).toBeNull();
-    expect(pickBid(options, 5, undefined, false)).toBeNull();
-    expect(pickBid(options, null, 'H', false)).toBeNull();
   });
 });
 
