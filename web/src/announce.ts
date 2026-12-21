@@ -1,6 +1,8 @@
 // What the page says aloud, once each. A pure function of the last view and this one, so a
 // re-sent view (same move) says nothing and a reconnect does not repeat the table's history.
 import { bidWords, seatName } from './bidding.ts';
+import { cardWords, handSummary } from './play.ts';
+import { trickCompleted } from './pacer.ts';
 import type { View } from './protocol.ts';
 
 export function announcements(before: View | null, now: View): string[] {
@@ -22,7 +24,7 @@ export function announcements(before: View | null, now: View): string[] {
   const newHand = now.hand_number !== before.hand_number;
   if (before.phase === 'waiting') out.push('All seats are taken. The hand is dealt.');
   else if (newHand) {
-    if (now.last_hand?.thrown_in) out.push('Everyone passed. The cards are thrown in.');
+    if (now.last_hand) out.push(handSummary(now));
     out.push('A new hand is dealt.');
   }
 
@@ -38,9 +40,22 @@ export function announcements(before: View | null, now: View): string[] {
     }
   }
 
-  const mine = (v: View) => v.acting.includes(v.you);
-  if (now.phase === 'bid' && mine(now) && !(mine(before) && !newHand && before.phase === 'bid')) {
-    out.push('Your turn to bid.');
+  // The trick and score components say who won and how the hand ended, so the page does not.
+  if (!newHand && before.phase === 'play' && (now.phase === 'play' || now.phase === 'over')) {
+    const seen = before.trick.length;
+    const fresh = trickCompleted(before, now) ? now.last_trick.slice(seen) : now.trick.slice(seen);
+    for (const p of fresh) {
+      if (p.seat !== now.you) out.push(`${seatName(now, p.seat)} played the ${cardWords(p.card)}.`);
+    }
   }
+  if (now.phase === 'over' && before.phase !== 'over') {
+    if (now.last_hand) out.push(handSummary(now));
+    out.push(`Game over. ${now.winner === now.you % 2 ? 'Your team won.' : 'The other team won.'}`);
+  }
+
+  const mine = (v: View) => v.acting.includes(v.you);
+  const same = !newHand && before.phase === now.phase;
+  if (now.phase === 'bid' && mine(now) && !(mine(before) && same)) out.push('Your turn to bid.');
+  if (now.phase === 'play' && mine(now) && !(mine(before) && same)) out.push('Your turn to play.');
   return out;
 }

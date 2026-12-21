@@ -86,9 +86,35 @@ describe('announcements', () => {
         last_hand: { thrown_in: true, contract: null, tricks: [], made: null, deltas: [] },
       });
       expect(announcements(before, after)).toEqual([
-        'Everyone passed. The cards are thrown in.',
+        'Everyone passed. The cards were thrown in.',
         'A new hand is dealt.',
       ]);
+    });
+  });
+
+  describe('play', () => {
+    const four = ['Me', 'Sam', 'Lee', 'Pat'];
+    const card = (seat: number, rank: number) => ({ seat, card: { rank, suit: 'H' as const } });
+    const at = (move: number, over: Partial<View>) =>
+      view(move, four, { phase: 'play', hand_number: 1, trick: [], last_trick: [], acting: [1], winner: null, ...over });
+
+    it('says other seats\' cards and your turn, once', () => {
+      const before = at(10, { trick: [card(1, 11)], acting: [2] });
+      const after = at(11, { trick: [card(1, 11), card(2, 14)], acting: [0] });
+      expect(announcements(before, after)).toEqual(['Lee played the ace of hearts.', 'Your turn to play.']);
+      expect(announcements(after, at(11, { trick: after.trick, acting: [0] }))).toEqual([]);
+    });
+
+    it('says the card that finished a trick, and not your own', () => {
+      const before = at(12, { trick: [card(1, 11), card(2, 12), card(0, 9)], acting: [3] });
+      const done = at(13, { trick: [], last_trick: [card(1, 11), card(2, 12), card(0, 9), card(3, 13)], last_trick_winner: 3, acting: [3] });
+      expect(announcements(before, done)).toEqual(['Pat played the king of hearts.']);
+    });
+
+    it('says how the game ended', () => {
+      const before = at(20, { trick: [card(1, 11), card(2, 12), card(3, 9)], acting: [0] });
+      const over = at(21, { phase: 'over', trick: [], last_trick: [...before.trick, card(0, 14)], winner: 0, acting: [] });
+      expect(announcements(before, over)).toEqual(['Game over. Your team won.']); // no last_hand in this fixture
     });
   });
 });
