@@ -3,9 +3,9 @@
 A phone-first web table for a family's bid euchre game: join by link, take a seat, and the app deals, enforces the rules and keeps score. Use they/them for Dan.
 
 ## Status
-Slice 1, the rules engine, is in `engine/` (ADR 0006). Slice 2, the server and protocol, is in `server/` (ADRs 0007, 0008, `docs/protocol.md`). Slice 3 is two PRs: A deploys the server to Render's free tier (ADR 0009, `render.yaml`, `docs/runbook.md`), B is the phone page in `web/`. Read `docs/spec.md` and `docs/rules.md` first.
+Slice 1, the rules engine, is in `engine/` (ADR 0006). Slice 2, the server and protocol, is in `server/` (ADRs 0007, 0008, `docs/protocol.md`). Slice 3 is two PRs: A deploys the server to Render's free tier (ADR 0009, `render.yaml`, `docs/runbook.md`), B is the phone page in `web/` (ADR 0011), in PRs: join and sit, bid, play a hand, alone and the whole game. Read `docs/spec.md` and `docs/rules.md` first.
 
-Next: slice 3B, the phone page, once the Render service exists and Dan has said so (creating it is Dan's step). Dan picks this up when they like; it has no place in a queue.
+Slice 3B is under way: join and sit first. Dan picks this up when they like; it has no place in a queue.
 
 ## How we work
 - Pull requests only. Never push to `main`. Merged PRs are the project's record.
@@ -24,7 +24,7 @@ Next: slice 3B, the phone page, once the Render service exists and Dan has said 
 - Target depth: deployed, tests and CI, ADRs, observability.
 - Numbers in docs: honest estimates in words, never false precision.
 - Check current library and host docs before writing code. Don't rely on memory.
-- Checks: in `engine/` and `server/`, `uv run ruff check`, `uv run ruff format --check`, `uv run mypy`, `uv run pytest`. After changing a protocol message, run `uv run python scripts/protocol_schema.py` in `server/`.
+- Checks: in `engine/` and `server/`, `uv run ruff check`, `uv run ruff format --check`, `uv run mypy`, `uv run pytest`. After changing a protocol message, run `uv run python scripts/protocol_schema.py` in `server/`, then `npm run types` in `web/`. In `web/`: `npm run check`, `npm test`, `npm run build`.
 
 ## Invariants: never break these
 1. **Hidden hands:** a player is only ever sent their own cards and the cards already played face up.

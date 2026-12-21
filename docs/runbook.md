@@ -13,6 +13,11 @@ Merging to `main` deploys once CI passes (`render.yaml`). A deploy restarts the 
 3. When the first deploy is live, open `/healthz` on the service's address.
 4. Smoke test from a laptop: `cd server && uv run python scripts/random_players.py wss://ADDRESS/ws --seats 4`. It prints a table code and plays until the game ends or you stop it.
 
+## The page
+`web/` is built into `web/dist` during the same Render build and served by the server (ADR 0011). The first deploy with it is also the first time Render runs `npm`: if the build log says `npm: command not found`, Render's Python build has no Node. The previous deploy keeps running. Fix it before merging more, either by installing Node in `buildCommand` or by moving the page to its own static site (a new ADR).
+
+To work on the page, develop against the deployed server, not a local one: `cp web/.env.example web/.env.development`, then `cd web && npm ci && npm run dev`. Tables opened that way are real tables on the live service.
+
 ## What the logs hold
 One JSON line per event: tables opened and closed, connections, hands dealt, seats left, and errors. Each carries the table's short `ref` and a seat number. Logs never hold names, seat tokens, table codes or cards.
 
