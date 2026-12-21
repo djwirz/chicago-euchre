@@ -261,8 +261,8 @@ function bidding(client: TableClient): Screen {
     const picked = pickBid(options, choice.tricks, choice.trump, choice.alone);
     send.textContent = picked ? `Bid ${bidWords(picked)}` : 'Bid';
     summary.textContent = picked ? '' : 'Choose a number and a trump.';
-    setDisabled(send, !picked || wait);
-    setDisabled(pass, !options.canPass || wait);
+    send.disabled = !picked || wait;
+    pass.disabled = !options.canPass || wait;
     send.loading = wait;
     refused.textContent = client.rejected?.reason ?? '';
   }
@@ -271,19 +271,8 @@ function bidding(client: TableClient): Screen {
   return { key: 'bid', root, update };
 }
 
-/**
- * pb-button 0.7.0 stays disabled after `disabled` goes back to false: its form-disabled flag is
- * cleared after it has rendered, and nothing asks it to render again. Ask once it has settled.
- * Remove when parts-bin fixes it (see the PR).
- */
-export function setDisabled(node: HTMLElementTagNameMap['pb-button'], disabled: boolean): void {
-  if (node.disabled === disabled) return;
-  node.disabled = disabled;
-  if (!disabled) void node.updateComplete.then(() => node.requestUpdate());
-}
-
 function mark(node: HTMLElementTagNameMap['pb-button'], enabled: boolean, selected: boolean): void {
-  setDisabled(node, !enabled);
+  node.disabled = !enabled;
   node.variant = selected ? 'primary' : 'secondary';
   node.setAttribute('aria-pressed', String(selected));
 }
