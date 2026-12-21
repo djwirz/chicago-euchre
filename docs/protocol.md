@@ -47,7 +47,7 @@ A seat has one connection. A newer one takes it over and the older is closed. A 
 | `acting` | The seats that may act now. During the swap it can name more than one. |
 | `dealer`, `scores`, `target` | Scores are per team (0 is seats 0 and 2). `target` is the winning score. |
 | `high_bid`, `bidding`, `contract` | The best bid so far, each seat's bid or pass this hand, and the winning bid once bidding closes. |
-| `trick`, `last_trick`, `last_trick_winner` | Cards played face up this trick and the last completed one. |
+| `trick`, `last_trick`, `last_trick_winner` | Cards played face up this trick and the last completed one. `last_trick` is kept across the deal, so after a hand's tenth trick it still holds that trick until a trick is completed in the next hand; tell a new trick from an old one by `trick` having just emptied, not by `last_trick` being set. |
 | `players` | Per seat: `name` (`null` if empty), `away` (held, but no phone connected), `cards` (a count, never which), `sitting_out`, `dealer`. |
 | `last_hand` | How the previous hand ended: a throw-in, or the contract, tricks taken per team, whether it was made, and the score change. |
 | `winner` | The winning team once `phase` is `over`. |

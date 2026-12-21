@@ -87,8 +87,8 @@ class PublicLog:
                     self.hand_number += 1
                     self.bidding = []
                     self.trick_plays = []
-                    self.last_trick = []
-                    self.last_trick_winner = None
+                    # The last trick is kept: the server deals the next hand in the same
+                    # action that ends the tenth trick, and the page shows it from here.
                 case BidPlaced(seat, bid):
                     self.bidding.append(m.BidEntry(seat=seat, bid=bid_out(bid)))
                 case Passed(seat):
