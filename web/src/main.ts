@@ -1,14 +1,13 @@
 import '@djwirzz/tokens/crapless.css';
 import '@djwirzz/components/announcer';
 import '@djwirzz/components/button';
-import '@djwirzz/components/invite-link';
 import '@djwirzz/components/join-form';
-import '@djwirzz/components/seat-ring';
 import '@djwirzz/components/status-banner';
 import './style.css';
 import { announcements } from './announce.ts';
 import { TableClient, tokenKey } from './client.ts';
 import type { View } from './protocol.ts';
+import { mountTable } from './table.ts';
 
 const app = document.getElementById('app')!;
 const announcer = document.querySelector('pb-announcer')!;
@@ -74,8 +73,9 @@ function play(name: string, table: string | null): void {
     }
   });
 
-  let shown: View | null = null;
+  const draw = mountTable(body, client, inviteUrl);
   let spoken: View | null = null;
+  let spokenRefusal: unknown = null;
   client.subscribe(() => {
     banner.status = client.status === 'live' ? '' : client.status === 'reconnecting' ? 'connecting' : client.status;
     const view = client.view;
@@ -84,43 +84,17 @@ function play(name: string, table: string | null): void {
       spoken = view;
       if (tableFromHash() !== view.table) history.replaceState(null, '', `#t=${encodeURIComponent(view.table)}`);
     }
-    if (view !== shown) {
-      shown = view;
-      if (view) drawTable(body, view);
+    if (client.rejected && client.rejected !== spokenRefusal) {
+      spokenRefusal = client.rejected;
+      void announcer.announce(client.rejected.reason);
     }
+    if (view) draw(view);
   });
   client.start();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') client.retryNow();
   });
   addEventListener('online', () => client.retryNow());
-}
-
-function drawTable(body: HTMLElement, view: View): void {
-  body.replaceChildren();
-  const seated = view.players.filter((p) => p.name !== null).length;
-  const ring = document.createElement('pb-seat-ring');
-  ring.seats = view.players.length;
-  ring.you = view.you;
-  ring.players = view.players;
-  ring.acting = view.acting;
-  ring.dealer = view.dealer;
-  body.append(ring);
-
-  if (view.phase === 'waiting') {
-    const wait = document.createElement('p');
-    wait.textContent = `Waiting for ${view.players.length - seated} more.`;
-    const invite = document.createElement('pb-invite-link');
-    invite.url = inviteUrl(view.table);
-    invite.title = 'Chicago euchre';
-    invite.label = 'Invite';
-    body.append(wait, invite);
-  } else {
-    const next = document.createElement('p');
-    next.className = 'muted';
-    next.textContent = 'The hand is dealt. Bidding is not built yet.';
-    body.append(next);
-  }
 }
 
 const table = tableFromHash();
