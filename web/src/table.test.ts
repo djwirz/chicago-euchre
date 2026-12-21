@@ -5,7 +5,7 @@ import type { LegalMove, SeatInfo, View } from './protocol.ts';
 
 const seat = (n: number): SeatInfo =>
   ({ seat: n, team: n % 2, name: `P${n}`, away: false, cards: 10, sitting_out: false, dealer: false }) as SeatInfo;
-const bid = (tricks: number, trump: 'C' | 'H' | null, alone = false): LegalMove =>
+const bid = (tricks: number, trump: 'C' | 'D' | 'H' | 'S' | null, alone = false): LegalMove =>
   ({ kind: 'bid', bid: { tricks, trump, alone }, card: null, count: null }) as LegalMove;
 const pass = { kind: 'pass', bid: null, card: null, count: null } as LegalMove;
 
@@ -44,44 +44,57 @@ describe('ringPlayers', () => {
 describe('the bid picker', () => {
   let body: HTMLElement;
   let sent: Intent[];
-  let client: Pick<TableClient, 'send' | 'busy' | 'rejected'>;
+  let client: { send: TableClient['send']; busy: boolean; rejected: TableClient['rejected'] };
   beforeEach(() => {
     document.body.replaceChildren((body = document.createElement('div')));
     sent = [];
     client = { send: vi.fn((i: Intent) => (sent.push(i), true)), busy: false, rejected: null };
   });
-  const press = (label: string) => {
-    const node = [...body.querySelectorAll('pb-button')].find((b) => b.getAttribute('aria-label') === label || b.textContent === label)!;
-    (node as HTMLElement).click();
-  };
   const mount = (v: View) => {
     const draw = mountTable(body, client as TableClient, (t) => `#t=${t}`);
     draw(v);
     return draw;
   };
+  const picker = () => body.querySelector('pb-bid-picker')!;
+  const fire = (name: string, detail?: unknown) => picker().dispatchEvent(new CustomEvent(name, { detail, bubbles: true }));
 
-  it('sends only a bid the server listed', () => {
-    mount(view());
-    press('4 tricks');
-    press('no-trump');
-    press('Bid 4 no-trump');
-    expect(sent).toEqual([{ type: 'bid', bid: { tricks: 4, trump: null, alone: false } }]);
+  it('gives the picker the legal list exactly as the server sent it', () => {
+    const v = view();
+    mount(v);
+    expect(picker().legal).toBe(v.legal);
   });
 
-  it('will not send a number with a trump the server did not list', () => {
-    mount(view());
-    press('5 tricks');
-    press('clubs');
-    press('Bid');
-    expect(sent).toEqual([]);
+  it('gives the picker only alone bids after a plain 10, and sends the one it names', () => {
+    const trumps = ['C', 'D', 'H', 'S', null] as const;
+    const legal = [pass, ...trumps.map((t) => bid(10, t, true))];
+    mount(view({ legal }));
+    expect(picker().legal).toEqual(legal);
+    fire('pb-bid', { bid: { tricks: 10, trump: 'H', alone: true } });
+    expect(sent).toEqual([{ type: 'bid', bid: { tricks: 10, trump: 'H', alone: true } }]);
   });
 
-  it('sends pass, and hides the picker when it is not your turn', () => {
+  it('sends the bid the picker fired, and pass', () => {
+    mount(view());
+    fire('pb-bid', { bid: { tricks: 4, trump: null, alone: false } });
+    fire('pb-pass');
+    expect(sent).toEqual([{ type: 'bid', bid: { tricks: 4, trump: null, alone: false } }, { type: 'pass' }]);
+  });
+
+  it('follows the client: busy and the server\'s reason', () => {
     const draw = mount(view());
-    press('Pass');
-    expect(sent).toEqual([{ type: 'pass' }]);
+    expect(picker().busy).toBe(false);
+    client.busy = true;
+    client.rejected = { type: 'rejected', reason: 'That bid is too low.' } as TableClient['rejected'];
+    draw({ ...view() });
+    expect(picker().busy).toBe(true);
+    expect(picker().reason).toBe('That bid is too low.');
+  });
+
+  it('hides the picker when it is not your turn', () => {
+    const draw = mount(view());
+    expect(picker().hidden).toBe(false);
     draw(view({ acting: [1], legal: [] }));
-    expect(body.querySelector('section')!.hidden).toBe(true);
+    expect(picker().hidden).toBe(true);
   });
 });
 
