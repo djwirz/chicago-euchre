@@ -1,9 +1,12 @@
 // Draws one view. A screen is built once per phase and updated in place after that, so a button
 // keeps keyboard focus while views arrive. The page draws what it is sent and sends intents.
 import '@djwirzz/components/button';
+import '@djwirzz/components/confirm-button';
 import '@djwirzz/components/hand';
 import '@djwirzz/components/invite-link';
+import '@djwirzz/components/score-board';
 import '@djwirzz/components/seat-ring';
+import '@djwirzz/components/trick';
 import {
   SUIT_GLYPH,
   bidLog,
@@ -17,6 +20,8 @@ import {
   type Trump,
 } from './bidding.ts';
 import type { TableClient } from './client.ts';
+import { TrickPacer } from './pacer.ts';
+import { handSummary, leadSeat, namesBySeat, playStatus, scoreRows } from './play.ts';
 import type { SeatInfo, View } from './protocol.ts';
 
 interface Screen {
@@ -52,14 +57,41 @@ function ring(): { node: HTMLElementTagNameMap['pb-seat-ring']; update(view: Vie
 
 export function mountTable(body: HTMLElement, client: TableClient, inviteUrl: (table: string) => string) {
   let screen: Screen | null = null;
-  return (view: View): void => {
-    const key = view.phase === 'waiting' ? 'waiting' : view.phase === 'bid' ? 'bid' : 'after';
+  let latest: View | null = null;
+  let fed: View | null = null;
+  const render = (view: View): void => {
+    const key =
+      view.phase === 'waiting'
+        ? 'waiting'
+        : view.phase === 'bid'
+          ? 'bid'
+          : view.phase === 'play'
+            ? 'play'
+            : view.phase === 'over'
+              ? 'over'
+              : 'swap';
     if (!screen || screen.key !== key) {
       screen =
-        key === 'waiting' ? waiting(inviteUrl) : key === 'bid' ? bidding(client) : afterBidding();
+        key === 'waiting'
+          ? waiting(inviteUrl)
+          : key === 'bid'
+            ? bidding(client)
+            : key === 'play' || key === 'over'
+              ? playing(client, pacer, key === 'over')
+              : swapping();
       body.replaceChildren(screen.root);
     }
     screen.update(view);
+  };
+  // When a held trick is let go the table is drawn again from the latest view.
+  const pacer = new TrickPacer({ holdMs: 1500, onChange: () => latest && render(latest) });
+  return (view: View): void => {
+    if (view !== fed) {
+      pacer.feed(view);
+      fed = view;
+    }
+    latest = view;
+    render(view);
   };
 }
 
@@ -70,6 +102,21 @@ function frame(): { root: HTMLElement; ring: ReturnType<typeof ring> } {
   const r = ring();
   root.append(r.node);
   return { root, ring: r };
+}
+
+function board(): { node: HTMLElementTagNameMap['pb-score-board']; update(view: View): void } {
+  const node = el('pb-score-board');
+  return {
+    node,
+    update(view) {
+      const { rows, winner } = scoreRows(view);
+      node.rows = rows;
+      node.you = 0;
+      node.winner = winner;
+      node.target = view.target > 0 ? view.target : null;
+      node.lastHand = handSummary(view);
+    },
+  };
 }
 
 function waiting(inviteUrl: (table: string) => string): Screen {
@@ -92,6 +139,8 @@ function waiting(inviteUrl: (table: string) => string): Screen {
 
 function bidding(client: TableClient): Screen {
   const { root, ring: r } = frame();
+  const b = board();
+  root.prepend(b.node);
   const status = el('p');
   const log = el('p');
   log.className = 'muted';
@@ -180,6 +229,7 @@ function bidding(client: TableClient): Screen {
       Object.assign(choice, { tricks: null, trump: undefined, alone: false });
     }
     r.update(view);
+    b.update(view);
     const options = bidOptions(view.legal);
     const mine = view.acting.includes(view.you) && (options.canPass || options.bids.length > 0);
 
@@ -238,23 +288,86 @@ function mark(node: HTMLElementTagNameMap['pb-button'], enabled: boolean, select
   node.setAttribute('aria-pressed', String(selected));
 }
 
-function afterBidding(): Screen {
+function playing(client: TableClient, pacer: TrickPacer, over: boolean): Screen {
   const { root, ring: r } = frame();
+  // Height is short on a phone: while a hand is played the score is one line, not the full board.
+  const b = board();
+  if (over) root.prepend(b.node);
+  const status = el('p');
+  status.className = 'muted';
+  if (!over) root.prepend(status);
   const line = el('p');
-  const next = el('p', 'Playing the hand is not built yet.');
-  next.className = 'muted';
+  const trick = el('pb-trick');
+  trick.setAttribute('hide-names', '');
+  trick.hideNames = true;
+  r.node.append(trick);
   const hand = el('pb-hand');
   hand.mode = 'play';
-  hand.legal = [];
-  root.append(line, next, hand);
+  hand.addEventListener('pb-play', (event) => {
+    const { card } = (event as CustomEvent<{ card: { rank: number; suit: 'C' | 'D' | 'H' | 'S' } }>).detail;
+    client.send({ type: 'play', card });
+  });
+  const leave = el('pb-confirm-button', 'Leave table');
+  leave.setAttribute('confirm-label', 'Tap again to leave');
+  leave.variant = 'secondary';
+  leave.addEventListener('pb-confirm', () => client.send({ type: 'leave' }));
+  root.append(line, hand);
+  if (over) root.append(leave);
+
   return {
-    key: 'after',
+    key: over ? 'over' : 'play',
     root,
     update(view) {
       r.update(view);
-      line.textContent = view.contract
-        ? `${seatName(view, view.contract.seat)} won the bid: ${bidWords(view.contract.bid)}.`
+      b.update(view);
+      status.textContent = playStatus(view);
+      const center = pacer.center(view);
+      trick.seats = view.players.length;
+      trick.you = view.you;
+      trick.plays = center.plays;
+      trick.names = namesBySeat(view);
+      trick.lead = leadSeat(center.plays, view);
+      trick.winner = center.winner;
+      line.textContent = over
+        ? view.winner === null
+          ? 'Game over.'
+          : `Game over: ${view.winner === view.you % 2 ? 'your team' : 'the other team'} won.`
         : '';
+      line.hidden = !over;
+      hand.cards = view.hand;
+      hand.legal = view.legal;
+      hand.disabled = client.busy || over;
+      const next = view.acting[0];
+      hand.turn = over
+        ? ''
+        : view.acting.includes(view.you)
+          ? 'Your turn to play.'
+          : next === undefined
+            ? ''
+            : `${seatName(view, next)} to play.`;
+      hand.reason = client.rejected?.reason ?? '';
+      hand.hidden = over && view.hand.length === 0;
+    },
+  };
+}
+
+/** Passing and discarding cards (going alone) is slice 3B-4. */
+function swapping(): Screen {
+  const { root, ring: r } = frame();
+  const b = board();
+  root.prepend(b.node);
+  const line = el('p', 'Going alone passes cards between partners first. That part of the page is not built yet.');
+  line.className = 'muted';
+  const hand = el('pb-hand');
+  hand.mode = 'play';
+  hand.legal = [];
+  root.append(line, hand);
+  return {
+    key: 'swap',
+    root,
+    update(view) {
+      r.update(view);
+      b.update(view);
       hand.cards = view.hand;
     },
   };
