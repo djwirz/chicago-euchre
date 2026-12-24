@@ -1,9 +1,13 @@
 name: CI
 
 on:
-  pull_request:
+  pull_request: # no base-branch filter: stacked PRs are checked too
   push:
     branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -11,7 +15,9 @@ permissions:
 
 jobs:
   gitleaks:
+    name: Secret scan
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +29,9 @@ jobs:
           GITLEAKS_ENABLE_COMMENTS: "false"
 
   engine:
+    name: Engine: lint, types, tests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: engine
@@ -39,7 +47,9 @@ jobs:
       - run: uv run pytest -q
 
   server:
+    name: Server: lint, types, schema, tests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: server
@@ -56,7 +66,9 @@ jobs:
       - run: uv run pytest -q
 
   web:
+    name: Web: types, tests, build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: web
@@ -73,3 +85,47 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run build
+
+  # The one required check. Skipped needed jobs are fine; failed or cancelled are not.
+  ci-required:
+    name: CI required
+    if: always()
+    needs: [gitleaks, engine, server, web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write # the ready ping below
+    steps:
+      - name: Fail if any needed job failed or was cancelled
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "needed job results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in
+              success|skipped) ;;
+              *) echo "a needed job ended as: $r"; exit 1 ;;
+            esac
+          done
+      # Only reached when the step above succeeded.
+      - name: Ready ping
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'claude/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.head_ref }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          short="${SHA:0:7}"
+          marker="<!-- ready-ping:${short} -->"
+          if gh api "repos/${REPO}/issues/${PR}/comments" --paginate --jq '.[].body' | grep -qF -- "$marker"; then
+            echo "already pinged for ${short}"
+            exit 0
+          fi
+          files="$(gh api "repos/${REPO}/pulls/${PR}" --jq '.changed_files')"
+          issue="$(printf '%s' "$HEAD_REF" | sed -n 's|^claude/\([0-9][0-9]*\)-.*|\1|p')"
+          issue="${issue:-unknown}"
+          gh pr comment "$PR" --repo "$REPO" --body "@djwirz ready: green on ${short}, ${files} files, slice #${issue}
+          ${marker}"
