@@ -14,7 +14,7 @@ Merging to `main` deploys once CI passes (`render.yaml`). A deploy restarts the 
 4. Smoke test from a laptop: `cd server && uv run python scripts/random_players.py wss://ADDRESS/ws --seats 4`. It prints a table code and plays until the game ends or you stop it.
 
 ## The page
-`web/` is built into `web/dist` during the same Render build and served by the server (ADR 0011). The first deploy with it is also the first time Render runs `npm`: if the build log says `npm: command not found`, Render's Python build has no Node. The previous deploy keeps running. Fix it before merging more, either by installing Node in `buildCommand` or by moving the page to its own static site (a new ADR).
+`web/` is built into `web/dist` during the same Render build and served by the server (ADR 0011). Render's Python build has Node: the deployed service serves the built page (checked 2026-12-24). If a build ever fails with `npm: command not found`, the previous deploy keeps running; fix it before merging more, either by installing Node in `buildCommand` or by moving the page to its own static site (a new ADR).
 
 To work on the page, develop against the deployed server, not a local one: `cp web/.env.example web/.env.development`, then `cd web && npm ci && npm run dev`. Tables opened that way are real tables on the live service.
 

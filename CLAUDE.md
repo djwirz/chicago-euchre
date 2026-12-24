@@ -3,9 +3,9 @@
 A phone-first web table for a family's bid euchre game: join by link, take a seat, and the app deals, enforces the rules and keeps score. Use they/them for Dan.
 
 ## Status
-Slice 1, the rules engine, is in `engine/` (ADR 0006). Slice 2, the server and protocol, is in `server/` (ADRs 0007, 0008, `docs/protocol.md`). Slice 3 is two PRs: A deploys the server to Render's free tier (ADR 0009, `render.yaml`, `docs/runbook.md`), B is the phone page in `web/` (ADR 0011), in PRs: join and sit, bid, play a hand, alone and the whole game. Read `docs/spec.md` and `docs/rules.md` first.
+Slice 1, the rules engine, is in `engine/` (ADR 0006). Slice 2, the server and protocol, is in `server/` (ADRs 0007, 0008, `docs/protocol.md`). Slice 3 is two PRs: A deploys the server to Render's free tier (ADR 0009, `render.yaml`, `docs/runbook.md`), B is the phone page in `web/` (ADR 0011), served by the same Render service. The page can join and sit, bid and play a hand (PRs 6 to 10); going alone on the page, restart-proof tables (slice 4, the Postgres event log of ADR 0010, not built) and six seats are not built; a whole game to 40 on the page is slice 4's goal, not claimed yet. Read `docs/spec.md` and `docs/rules.md` first.
 
-Slice 3B is under way: join and sit first. Work comes from approved slice issues (see "Unattended and cloud sessions" below). Rules questions still go to Dan, never to another variant of the game: a slice that touches rules must say so in its "Needs from Dan" field, or you stop and ask.
+Slice 3B is under way. Work comes from approved slice issues (see "Unattended and cloud sessions" below). Rules questions still go to Dan, never to another variant of the game: a slice that touches rules must say so in its "Needs from Dan" field, or you stop and ask.
 
 ## How we work
 - Pull requests only. Never push to `main`. Merged PRs are the project's record.
