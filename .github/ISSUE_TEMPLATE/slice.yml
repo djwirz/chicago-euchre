@@ -1,0 +1,57 @@
+name: Slice
+description: One thin slice of work, small enough for one session.
+title: "[slice] "
+labels: ["slice"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: One sentence.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: A checkable list.
+      placeholder: "- [ ] ..."
+    validations:
+      required: true
+  - type: textarea
+    id: area
+    attributes:
+      label: Area
+      description: Files or directories this slice touches.
+    validations:
+      required: true
+  - type: dropdown
+    id: size
+    attributes:
+      label: Size
+      description: Split anything larger than medium.
+      options:
+        - small (one session)
+        - medium (a long session or two)
+    validations:
+      required: true
+  - type: input
+    id: depends
+    attributes:
+      label: Depends on
+      description: Issue numbers, optional.
+    validations:
+      required: false
+  - type: textarea
+    id: needs
+    attributes:
+      label: Needs from Dan
+      description: Or "nothing". Any slice that touches the rules must say so here (rules questions go to Dan, never to another euchre variant).
+    validations:
+      required: true
+  - type: textarea
+    id: stop
+    attributes:
+      label: Stop and ask if
+    validations:
+      required: true
