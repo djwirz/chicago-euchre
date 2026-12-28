@@ -9,6 +9,7 @@ reach a socket, a log line or an endpoint.
 
 The contract (`tests/test_store.py`):
 - `create_table` and `append` write the whole commit or nothing, and raise `StoreError`.
+- Only `InDoubt` leaves it unknown which. `has` then says, by an event's id.
 - `(table id, seq)` is unique. `append` raises `Conflict` unless the table is at `expected_seq`.
 - The store assigns `seq` and `recorded_at`.
 """
@@ -35,6 +36,10 @@ class StoreError(Exception):
 
 class Conflict(StoreError):
     """The table is not where the writer thought it was, or already exists."""
+
+
+class InDoubt(StoreError):
+    """The answer was lost, so the commit may or may not be stored. Ask `has` before going on."""
 
 
 @dataclass(frozen=True)
@@ -101,6 +106,14 @@ class Loaded:
 
 
 class EventStore(Protocol):
+    async def open(self) -> None:
+        """Get ready, or raise. Called once before anything else."""
+
+    async def close(self) -> None: ...
+
+    async def has(self, table_id: str, entry_id: str) -> bool:
+        """Is this event stored? Waits for any write to the table still under way."""
+
     async def create_table(self, table: TableRecord, commit: Commit) -> None:
         """Make a table with its first events."""
 
@@ -123,12 +136,12 @@ class _Held:
     rows: list[str]
 
 
-def _now() -> str:
+def now() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _rows(table_id: str, after_seq: int, entries: tuple[Entry, ...]) -> list[str]:
-    at = _now()
+    at = now()
     return [
         json.dumps(
             {
@@ -155,6 +168,16 @@ class MemoryStore:
     def __init__(self) -> None:
         self._tables: dict[str, _Held] = {}
         self._codes: dict[str, str] = {}
+
+    async def open(self) -> None:
+        pass
+
+    async def close(self) -> None:
+        pass
+
+    async def has(self, table_id: str, entry_id: str) -> bool:
+        held = self._tables.get(table_id)
+        return held is not None and any(json.loads(row)["id"] == entry_id for row in held.rows)
 
     async def create_table(self, table: TableRecord, commit: Commit) -> None:
         if table.id in self._tables or table.code_hash in self._codes:

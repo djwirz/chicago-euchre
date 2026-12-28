@@ -6,7 +6,8 @@ import asyncio
 import logging
 import os
 import sys
-from contextlib import suppress
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -123,7 +124,17 @@ def create_app(
     _log_to_stdout()
     registry = tables if tables is not None else Tables()
     open_sockets: set[WebSocket] = set()
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        await registry.store.open()  # an unreachable database stops the start here
+        event("store", kind=type(registry.store).__name__)
+        try:
+            yield
+        finally:
+            await registry.store.close()
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
     @app.get("/healthz")
     def healthz() -> dict[str, int | str]:
@@ -151,6 +162,28 @@ def create_app(
             raise Close(WRONG_VERSION, "protocol version not supported")
         return first
 
+    async def sit(socket: WebSocket, first: messages.Hello) -> tuple[Table, Player, str | None]:
+        """Take a seat, watching the socket in case it closes while the seat is being stored."""
+        sitting = asyncio.create_task(registry.sit(first.table, first.token, first.name))
+        listening = asyncio.create_task(socket.receive())
+        try:
+            await asyncio.wait({sitting, listening}, return_when=asyncio.FIRST_COMPLETED)
+            table, player, notice = await sitting
+        finally:
+            if not listening.done():
+                listening.cancel()
+                with suppress(asyncio.CancelledError):
+                    await listening
+        if listening.cancelled():
+            return table, player, notice
+        frame = listening.result()
+        if player.token != first.token:  # a new seat, whose token nobody has been sent
+            await table.abandon(player)
+            broadcast(table)
+        if frame["type"] == "websocket.disconnect":
+            raise WebSocketDisconnect(frame.get("code", 1000))
+        raise Close(POLICY, "wait for the answer")
+
     async def play(socket: WebSocket, connection: Connection, table: Table, player: Player) -> None:
         limit = Bucket(burst, per_second)
         while True:
@@ -162,6 +195,7 @@ def create_app(
             if player.connection is not connection:
                 raise Close(TAKEN_OVER, "opened somewhere else")
             table.last_seen = registry.clock()
+            before = table.move
             try:
                 refused = await table.handle(player, message)
             except StoreError as error:
@@ -169,6 +203,8 @@ def create_app(
             if refused:
                 registry.counts["rejected"] += 1
                 connection.send(refused)
+                if table.move != before:  # an earlier, unconfirmed change turned out stored
+                    broadcast(table)
             elif table.players.get(player.seat) is not player:
                 broadcast(table)
                 raise Close(LEFT, "you left the table")
@@ -190,7 +226,7 @@ def create_app(
         try:
             first = await hello(socket)
             try:
-                table, player, notice = await registry.sit(first.table, first.token, first.name)
+                table, player, notice = await sit(socket, first)
             except NoSuchTable:
                 raise Close(NO_SUCH_TABLE, "no such table") from None
             except TableFull:

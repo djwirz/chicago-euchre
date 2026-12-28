@@ -150,6 +150,6 @@ def seat_taken(seat: int) -> Entry:
     return _entry("seat_taken", cause("seat_join", origin="server", seat=seat), {"seat": seat})
 
 
-def seat_left(seat: int, request_id: str) -> Entry:
+def seat_left(seat: int, request_id: str | None) -> Entry:
     by = cause("leave", origin="server", seat=seat, request_id=request_id)
     return _entry("seat_left", by, {"seat": seat})

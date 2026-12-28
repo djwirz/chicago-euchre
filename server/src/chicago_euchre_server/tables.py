@@ -53,6 +53,7 @@ from .store import (
     Commit,
     Entry,
     EventStore,
+    InDoubt,
     MemoryStore,
     SeatRecord,
     StoreError,
@@ -128,6 +129,17 @@ class Step:
         return [event_entry(e, by) for e in self.events]
 
 
+@dataclass(frozen=True)
+class Unconfirmed:
+    """A change that may or may not have been stored (`InDoubt`), and so is not yet made."""
+
+    entry_id: str
+    count: int
+    apply: Callable[[], None]
+    newcomer: Player | None
+    """Who was joining. They never got their token, so their seat is given up if it was taken."""
+
+
 @dataclass
 class Table:
     code: str
@@ -147,6 +159,9 @@ class Table:
     """How many events are stored. 0: the table is not stored yet."""
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     """Held from reading the state to committing the change, across the store call."""
+    unconfirmed: Unconfirmed | None = None
+    orphan: Player | None = None
+    """A seat stored for a phone that went away before it could be told its token."""
 
     # --- seats ---------------------------------------------------------------------
 
@@ -160,29 +175,50 @@ class Table:
     async def join(self, name: str, token: str | None) -> tuple[Player, str | None]:
         """Resume the seat a token holds, or take the lowest free one."""
         async with self.lock:
+            await self._settle()
             held = self.player_with(token)
             if held is not None:
                 if held.name != name:
                     renamed = {**self.players, held.seat: Player(held.seat, held.token, name)}
-                    await self._store([], renamed, self.move)
-                    held.name = name
+                    await self._change([], renamed, self.move, lambda: setattr(held, "name", name))
                 return held, None
             free = [s for s in range(FOUR.seats) if s not in self.players]
             if not free:
                 raise TableFull
             player = Player(free[0], secrets.token_urlsafe(24), name)
             players = {**self.players, player.seat: player}
-            entries = [seat_taken(player.seat)]
             steps: list[Step] = []
             if self.state is None and len(players) == FOUR.seats:
                 opening = new_game(FOUR, self.settings)
                 deal = Deal(opening.dealer, shuffled_deck(FOUR, self.rng))
                 steps = self._decide(opening, deal, origin="server")
-            await self._store(entries, players, self.move + bool(steps), steps)
-            self.players[player.seat] = player
-            self._commit(steps)
+
+            def seated() -> None:
+                self.players[player.seat] = player
+                self._commit(steps)
+
+            await self._change(
+                [seat_taken(player.seat)],
+                players,
+                self.move + bool(steps),
+                seated,
+                steps=steps,
+                newcomer=player,
+            )
             notice = "That seat was not found, so you have a new one." if token else None
             return player, notice
+
+    async def abandon(self, player: Player) -> None:
+        """Give up a seat just taken by a phone that closed before hearing of it.
+
+        If that cannot be stored now, the next join or request tries again.
+        """
+        async with self.lock:
+            self.orphan = player
+            try:
+                await self._settle()
+            except StoreError as error:
+                event("store_failed", table=self.ref, error=type(error).__name__)
 
     def connected(self, player: Player) -> bool:
         return player.connection is not None
@@ -198,13 +234,16 @@ class Table:
             return True
         return False
 
-    async def _leave(self, player: Player, request_id: str) -> None:
+    async def _leave(self, player: Player, request_id: str | None) -> None:
         """Give up the seat. The next person to join inherits its hand and score."""
         players = {s: p for s, p in self.players.items() if s != player.seat}
-        await self._store([seat_left(player.seat, request_id)], players, self.move)
-        del self.players[player.seat]
-        player.connection = None
-        event("left", table=self.ref, seat=player.seat)
+
+        def left() -> None:
+            del self.players[player.seat]
+            player.connection = None
+            event("left", table=self.ref, seat=player.seat)
+
+        await self._change([seat_left(player.seat, request_id)], players, self.move, left)
 
     # --- game ----------------------------------------------------------------------
 
@@ -221,21 +260,31 @@ class Table:
             steps.append(Step(deal, "server", None, events, state))
         return steps
 
-    async def _store(
+    async def _change(
         self,
         entries: list[Entry],
         players: dict[int, Player],
         move: int,
+        apply_: Callable[[], None],
+        *,
         steps: list[Step] | None = None,
+        newcomer: Player | None = None,
     ) -> None:
-        """Write one change. Raises StoreError, and then nothing may change in memory."""
+        """Store one change, then make it with `apply_`. Raises StoreError, and then nothing
+        has changed in memory."""
         entries = [*entries, *(e for step in steps or [] for e in step.entries())]
         seats = tuple(
             SeatRecord(p.seat, p.name, digest(p.token)) for _, p in sorted(players.items())
         )
         if self.seq:
-            await self.store.append(self.id, self.seq, Commit(tuple(entries), move, seats))
-        else:
+            try:
+                await self.store.append(self.id, self.seq, Commit(tuple(entries), move, seats))
+            except InDoubt:
+                if entries:  # a new name alone is safe to write again
+                    last = entries[-1].id
+                    self.unconfirmed = Unconfirmed(last, len(entries), apply_, newcomer)
+                raise
+        else:  # a table that is not stored yet is not registered, so nothing to remember
             entries.insert(0, table_opened(FOUR, self.settings, first_dealer=0))
             record = TableRecord(
                 id=self.id,
@@ -247,6 +296,22 @@ class Table:
             )
             await self.store.create_table(record, Commit(tuple(entries), move, seats))
         self.seq += len(entries)
+        apply_()
+
+    async def _settle(self) -> None:
+        """Bring memory up to the log before changing anything. The lock is held."""
+        pending = self.unconfirmed
+        if pending is not None:
+            landed = await self.store.has(self.id, pending.entry_id)  # or raise, and ask again
+            self.unconfirmed = None
+            if landed:
+                self.seq += pending.count
+                pending.apply()
+                self.orphan = pending.newcomer or self.orphan
+        if self.orphan is not None:
+            if self.players.get(self.orphan.seat) is self.orphan:
+                await self._leave(self.orphan, None)
+            self.orphan = None
 
     def _commit(self, steps: list[Step]) -> None:
         """Make a stored change. Synchronous, so no view ever shows half of it."""
@@ -265,6 +330,7 @@ class Table:
         Raises StoreError if it could not be saved; nothing has changed then either.
         """
         async with self.lock:
+            await self._settle()
             if self.players.get(player.seat) is not player:  # left while this waited
                 return m.Rejected(
                     type="rejected", id=request.id, code="stale", reason="You left that seat."
@@ -300,8 +366,9 @@ class Table:
                 steps = self._decide(self.state, action, origin="seat", request_id=request.id)
             except IllegalAction as why:
                 return m.Rejected(type="rejected", id=request.id, code="illegal", reason=str(why))
-            await self._store([], self.players, self.move + 1, steps)
-            self._commit(steps)
+            await self._change(
+                [], self.players, self.move + 1, lambda: self._commit(steps), steps=steps
+            )
             return None
 
     # --- views ---------------------------------------------------------------------

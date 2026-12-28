@@ -6,6 +6,8 @@ requires-python = ">=3.12"
 dependencies = [
     "chicago-euchre",
     "fastapi>=0.168",
+    "psycopg-pool>=3.3",
+    "psycopg[binary]>=3.3",
     "pydantic>=2.14",
     "uvicorn[standard]>=0.58",
 ]
