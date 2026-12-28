@@ -57,5 +57,7 @@ export function announcements(before: View | null, now: View): string[] {
   const same = !newHand && before.phase === now.phase;
   if (now.phase === 'bid' && mine(now) && !(mine(before) && same)) out.push('Your turn to bid.');
   if (now.phase === 'play' && mine(now) && !(mine(before) && same)) out.push('Your turn to play.');
+  if (now.phase === 'give' && mine(now) && !(mine(before) && same)) out.push('Your turn to pass cards.');
+  if (now.phase === 'discard' && mine(now) && !(mine(before) && same)) out.push('Choose your discards.');
   return out;
 }

@@ -117,4 +117,12 @@ describe('announcements', () => {
       expect(announcements(before, over)).toEqual(['Game over. Your team won.']); // no last_hand in this fixture
     });
   });
+
+  it('says when it is your turn to pass or discard', () => {
+    const names = ['A', 'B', 'C', 'D'];
+    const at = (move: number, phase: View['phase'], acting: number[]) => view(move, names, { phase, acting, hand_number: 1 });
+    expect(announcements(at(1, 'bid', [1]), at(2, 'give', [0]))).toContain('Your turn to pass cards.');
+    expect(announcements(at(2, 'give', [2]), at(3, 'discard', [0]))).toContain('Choose your discards.');
+    expect(announcements(at(3, 'discard', [0]), at(4, 'discard', [0]))).toEqual([]);
+  });
 });
