@@ -4,36 +4,18 @@ import asyncio
 import json
 import logging
 import random
-from collections.abc import Iterator
-from itertools import groupby
+from collections.abc import Awaitable, Callable, Iterator
 from typing import Any
 
 import pytest
-from chicago_euchre import (
-    FOUR,
-    Action,
-    Bid,
-    Card,
-    Deal,
-    Discard,
-    Give,
-    Pass,
-    PlaceBid,
-    Play,
-    Rank,
-    Settings,
-    State,
-    Suit,
-    apply,
-    new_game,
-)
+from chicago_euchre import Settings
 from fastapi import WebSocketDisconnect
 from starlette.testclient import TestClient
 
 from chicago_euchre_server import messages as m
 from chicago_euchre_server.app import create_app
 from chicago_euchre_server.bots import pick_request
-from chicago_euchre_server.envelope import Cause, event_entry
+from chicago_euchre_server.replay import replay
 from chicago_euchre_server.store import (
     Commit,
     InDoubt,
@@ -428,7 +410,9 @@ async def loaded_seats(store: SpyStore, table: Table) -> tuple[SeatRecord, ...]:
 # --- what the log holds ------------------------------------------------------------------
 
 
-async def play_a_game(tables: Tables, seed: int) -> Table:
+async def play_a_game(
+    tables: Tables, seed: int, after: Callable[[Table], Awaitable[None]] | None = None
+) -> Table:
     """Play to the end without sockets, bidding rarely enough that hands get thrown in, with
     one seat given up and taken again on the way."""
     rng = random.Random(seed)
@@ -447,50 +431,9 @@ async def play_a_game(tables: Tables, seed: int) -> Table:
             await table.handle(players[actor], request(table, kind, f"m{moves}", **fields)) is None
         )
         moves += 1
+        if after:
+            await after(table)
     return table
-
-
-def card(data: dict[str, Any]) -> Card:
-    return Card(Suit("CDHS".index(data["suit"])), Rank(data["rank"]))
-
-
-def action_from(cause: dict[str, Any]) -> Action:
-    seat_, body = int(cause["seat"].removeprefix("s")), cause["body"]
-    match cause["type"]:
-        case "deal":
-            return Deal(seat_, tuple(card(c) for c in body["order"]))
-        case "bid":
-            bid = body["bid"]
-            trump = None if bid["trump"] is None else Suit("CDHS".index(bid["trump"]))
-            return PlaceBid(seat_, Bid(bid["tricks"], trump, bid["alone"]))
-        case "pass":
-            return Pass(seat_)
-        case "give":
-            return Give(seat_, tuple(card(c) for c in body["cards"]))
-        case "discard":
-            return Discard(seat_, tuple(card(c) for c in body["cards"]))
-        case "play":
-            return Play(seat_, card(body["card"]))
-    raise AssertionError(cause["type"])
-
-
-def replay(events: tuple[Stored, ...]) -> State:
-    """Rebuild the game from the log alone, checking every event against the engine's."""
-    opened, rest = events[0], events[1:]
-    assert opened.type == "chicago_euchre.table_opened"
-    state = new_game(FOUR, Settings(**opened.data["settings"]), opened.data["first_dealer"])
-    for _, group in groupby(rest, key=lambda e: e.cause["id"]):
-        stored = list(group)
-        by = stored[0].cause
-        if by["type"] in ("seat_join", "leave"):
-            continue
-        state, events_ = apply(state, action_from(by))
-        cause = Cause(**{**by, "seat": int(by["seat"][1:])})
-        derived = [event_entry(e, cause) for e in events_]
-        assert [(e.type, e.data) for e in stored] == [
-            (d.type, json.loads(json.dumps(d.data))) for d in derived
-        ]
-    return state
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3])
@@ -501,7 +444,7 @@ def test_the_log_alone_rebuilds_the_game_and_move_counts_accepted_actions(
     loaded = store.loaded(table.code)
     events = loaded.events
 
-    assert replay(events) == table.state
+    assert replay(loaded).state == table.state
     assert [e.seq for e in events] == list(range(1, len(events) + 1)) and table.seq == len(events)
 
     # ADR 0012: move is the causes a seat sent, plus one for the first deal. No other deal,

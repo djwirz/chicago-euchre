@@ -65,7 +65,7 @@ A view never holds another seat's cards, the cards set aside by an alone swap, o
 | 4001 | The seat was opened somewhere else | Stay closed |
 | 4002 | You left the table | Forget the seat |
 | 4003 | The table is full | Stay closed |
-| 4004 | No such table (it may have been lost in a restart) | Offer a new table |
+| 4004 | No such table: never opened, expired, unreadable, or lost in a restart with no database | Offer a new table |
 
 ## Limits
 Messages up to 4096 characters; about 10 a second per connection after a burst of 30; 200 connections and 200 tables per server. Tables with nobody connected for six hours are dropped when room is needed.

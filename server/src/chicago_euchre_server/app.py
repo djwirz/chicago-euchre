@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from . import messages
-from .store import StoreError
+from .store import Conflict, StoreError
 from .tables import Bucket, Busy, NoSuchTable, Player, Table, TableFull, Tables, event, log
 
 MAX_MESSAGE = 4096
@@ -25,6 +25,8 @@ MAX_CONNECTIONS = 200
 BURST = 30
 PER_SECOND = 10.0
 QUEUE = 64
+KEEP_DAYS = 56  # a stored table goes eight weeks after its last move or seat change
+EXPIRE_EVERY = 24 * 3600.0
 
 # The built page, found from the repository root whatever the working directory is.
 DEFAULT_STATIC = Path(__file__).resolve().parents[3] / "web" / "dist"
@@ -120,18 +122,35 @@ def create_app(
     burst: int = BURST,
     per_second: float = PER_SECOND,
     static: Path | None = None,
+    keep_days: int = KEEP_DAYS,
 ) -> FastAPI:
+    if keep_days < 1:
+        raise ValueError("keep_days must be at least 1")
     _log_to_stdout()
     registry = tables if tables is not None else Tables()
     open_sockets: set[WebSocket] = set()
+
+    async def expire_daily() -> None:
+        while True:
+            try:
+                gone = await registry.store.expire(keep_days)
+                if gone:
+                    event("expired", count=gone)
+            except StoreError as error:
+                event("store_failed", table=None, error=type(error).__name__)
+            await asyncio.sleep(EXPIRE_EVERY)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await registry.store.open()  # an unreachable database stops the start here
         event("store", kind=type(registry.store).__name__)
+        expiring = asyncio.create_task(expire_daily())
         try:
             yield
         finally:
+            expiring.cancel()
+            with suppress(asyncio.CancelledError):
+                await expiring
             await registry.store.close()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -146,6 +165,13 @@ def create_app(
         # The class only: a database's message can quote a row, and rows hold cards.
         event("store_failed", table=ref, error=type(error).__name__)
         return Close(TRY_LATER, "not saved")
+
+    def reload(table: Table) -> None:
+        """This server's copy is behind the log: send every phone back to read it afresh."""
+        if registry.drop(table):
+            for player in table.players.values():
+                if isinstance(player.connection, Connection):
+                    player.connection.close(TRY_LATER, "reload")
 
     async def hello(socket: WebSocket) -> messages.Hello:
         try:
@@ -198,6 +224,9 @@ def create_app(
             before = table.move
             try:
                 refused = await table.handle(player, message)
+            except Conflict as error:
+                reload(table)
+                raise not_saved(error, table.ref) from None
             except StoreError as error:
                 raise not_saved(error, table.ref) from None
             if refused:
@@ -233,6 +262,11 @@ def create_app(
                 raise Close(TABLE_FULL, "the table is full") from None
             except Busy:
                 raise Close(TRY_LATER, "no room just now") from None
+            except Conflict as error:
+                behind = registry.tables.get(first.table or "")
+                if behind:
+                    reload(behind)
+                raise not_saved(error, None) from None
             except StoreError as error:
                 raise not_saved(error, None) from None
 
