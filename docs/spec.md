@@ -1,4 +1,4 @@
-# Spec: Chicago euchre table (draft, 2026-12-13)
+# Spec: Chicago euchre table (drafted 2026-12-13)
 
 ## 1. What it is
 A private, phone-first web table for the game in [rules.md](rules.md). One person shares a link, players take seats, and the server deals, enforces the rules and keeps score.
@@ -45,3 +45,18 @@ Stretch, after slice 5: computer players. A sound one is a project of its own.
 3. ~~Which host?~~ Render's free tier, like Crapless (ADR 0009). AWS, with Dan's small credit, is the option if the game catches on.
 4. ~~When someone leaves for good, can another person take the seat and hand?~~ Yes, anyone with the link, with the same hand and score (Dan, 2026-12-20; ADR 0008).
 5. ~~In the alone swap, does the bidder choose discards before seeing the cards coming in?~~ Answered by Dan on 2026-12-15: they see every card first, then discard. Each partner chooses what to pass over. Recorded in `rules.md`.
+
+## 8. Picking it up again
+As of 2026-12-28.
+
+**Where the slices stand:** 1 to 3 are built and live. Of slice 4, rejoin, surviving a restart and deploying are done; a whole game to 40 has been finished by scripted players but not by people. Slice 5 is not started.
+
+**Before six seats**
+1. Play a whole game to 40 on four phones. Note anything that looks or feels wrong; the side players' names are tight on a small screen.
+2. Ask the family the points still open at the end of `rules.md`.
+
+**What six seats starts from**
+- The engine has a six-seat config (`SIX`). Its tests deal the deck and cover going alone; a whole six-seat game is not tested the way a four-seat one is.
+- The server builds every table from `FOUR` (`tables.py`), replay refuses any other (`replay.py`), and the waiting message says four. How a table's size is chosen is undecided, and is likely a protocol change and an ADR.
+- The protocol's seat numbers and the page's table components already take more than four seats. The page has not been tried with six, and ten cards plus six names on a small phone is the design question.
+
