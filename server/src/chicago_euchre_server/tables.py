@@ -1,7 +1,13 @@
-"""Tables, seats and turns. Memory only: a restart loses every table (ADR 0008)."""
+"""Tables, seats and turns.
+
+Every change is decided, stored, and only then made in memory (ADR 0010, ADR 0012), so what the
+players see is always what was kept. With no database the store is memory too, so a restart
+still loses every table (ADR 0008).
+"""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import random
@@ -29,8 +35,30 @@ from chicago_euchre import Give as EngineGive
 from chicago_euchre import Pass as EnginePass
 from chicago_euchre import PlaceBid as EnginePlaceBid
 from chicago_euchre import Play as EnginePlay
+from chicago_euchre.model import Event
 
 from . import messages as m
+from .envelope import (
+    RULES_VERSION,
+    Origin,
+    action_cause,
+    config_data,
+    event_entry,
+    seat_left,
+    seat_taken,
+    settings_data,
+    table_opened,
+)
+from .store import (
+    Commit,
+    Entry,
+    EventStore,
+    MemoryStore,
+    SeatRecord,
+    StoreError,
+    TableRecord,
+    digest,
+)
 from .views import Occupant, PublicLog, bid_in, card_in, view_for
 
 log = logging.getLogger("chicago_euchre")
@@ -84,6 +112,22 @@ class Player:
     connection: object | None = None
 
 
+@dataclass(frozen=True)
+class Step:
+    """One action the engine has decided on and nobody has been told about yet."""
+
+    action: Action
+    origin: Origin
+    request_id: str | None
+    events: list[Event]
+    state: State
+    """The state after it."""
+
+    def entries(self) -> list[Entry]:
+        by = action_cause(self.action, origin=self.origin, request_id=self.request_id)
+        return [event_entry(e, by) for e in self.events]
+
+
 @dataclass
 class Table:
     code: str
@@ -91,11 +135,18 @@ class Table:
     settings: Settings
     rng: random.Random
     clock: Callable[[], float]
+    store: EventStore
+    id: str
+    """The log id (the envelope's `room`). Never sent: it is not the invite code or `ref`."""
     players: dict[int, Player] = field(default_factory=dict)
     state: State | None = None
     move: int = 0
     log: PublicLog = field(default_factory=PublicLog)
     last_seen: float = 0.0
+    seq: int = 0
+    """How many events are stored. 0: the table is not stored yet."""
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    """Held from reading the state to committing the change, across the store call."""
 
     # --- seats ---------------------------------------------------------------------
 
@@ -106,21 +157,32 @@ class Table:
             (p for p in self.players.values() if secrets.compare_digest(p.token, token)), None
         )
 
-    def join(self, name: str, token: str | None) -> tuple[Player, str | None]:
+    async def join(self, name: str, token: str | None) -> tuple[Player, str | None]:
         """Resume the seat a token holds, or take the lowest free one."""
-        held = self.player_with(token)
-        if held is not None:
-            held.name = name
-            return held, None
-        free = [s for s in range(FOUR.seats) if s not in self.players]
-        if not free:
-            raise TableFull
-        player = Player(free[0], secrets.token_urlsafe(24), name)
-        self.players[player.seat] = player
-        notice = "That seat was not found, so you have a new one." if token else None
-        if self.state is None and len(self.players) == FOUR.seats:
-            self._start()
-        return player, notice
+        async with self.lock:
+            held = self.player_with(token)
+            if held is not None:
+                if held.name != name:
+                    renamed = {**self.players, held.seat: Player(held.seat, held.token, name)}
+                    await self._store([], renamed, self.move)
+                    held.name = name
+                return held, None
+            free = [s for s in range(FOUR.seats) if s not in self.players]
+            if not free:
+                raise TableFull
+            player = Player(free[0], secrets.token_urlsafe(24), name)
+            players = {**self.players, player.seat: player}
+            entries = [seat_taken(player.seat)]
+            steps: list[Step] = []
+            if self.state is None and len(players) == FOUR.seats:
+                opening = new_game(FOUR, self.settings)
+                deal = Deal(opening.dealer, shuffled_deck(FOUR, self.rng))
+                steps = self._decide(opening, deal, origin="server")
+            await self._store(entries, players, self.move + bool(steps), steps)
+            self.players[player.seat] = player
+            self._commit(steps)
+            notice = "That seat was not found, so you have a new one." if token else None
+            return player, notice
 
     def connected(self, player: Player) -> bool:
         return player.connection is not None
@@ -136,65 +198,111 @@ class Table:
             return True
         return False
 
-    def leave(self, player: Player) -> None:
+    async def _leave(self, player: Player, request_id: str) -> None:
         """Give up the seat. The next person to join inherits its hand and score."""
-        self.players.pop(player.seat, None)
+        players = {s: p for s, p in self.players.items() if s != player.seat}
+        await self._store([seat_left(player.seat, request_id)], players, self.move)
+        del self.players[player.seat]
         player.connection = None
         event("left", table=self.ref, seat=player.seat)
 
     # --- game ----------------------------------------------------------------------
 
-    def _start(self) -> None:
-        self.state = new_game(FOUR, self.settings)
-        self._step(Deal(self.state.dealer, shuffled_deck(FOUR, self.rng)))
-
-    def _step(self, action: Action) -> None:
-        assert self.state is not None
-        self.state, events = apply(self.state, action)
-        self.log.record(events, self.state)
-        self.move += 1
+    def _decide(
+        self, state: State, action: Action, *, origin: Origin, request_id: str | None = None
+    ) -> list[Step]:
+        """What an action would do. Changes nothing; raises IllegalAction."""
+        state, events = apply(state, action)
+        steps = [Step(action, origin, request_id, events, state)]
         # The server deals every hand itself, so no player can see or steer the shuffle.
-        while self.state.phase is Phase.DEAL:
-            self.state, events = apply(
-                self.state, Deal(self.state.dealer, shuffled_deck(FOUR, self.rng))
-            )
-            self.log.record(events, self.state)
-            event("dealt", table=self.ref, hand=self.log.hand_number)
+        while state.phase is Phase.DEAL:
+            deal = Deal(state.dealer, shuffled_deck(FOUR, self.rng))
+            state, events = apply(state, deal)
+            steps.append(Step(deal, "server", None, events, state))
+        return steps
 
-    def handle(self, player: Player, request: m.Request) -> m.Rejected | None:
-        """Apply one request from a seated player. Nothing changes if it is refused."""
-        if isinstance(request, m.Leave):
-            self.leave(player)
+    async def _store(
+        self,
+        entries: list[Entry],
+        players: dict[int, Player],
+        move: int,
+        steps: list[Step] | None = None,
+    ) -> None:
+        """Write one change. Raises StoreError, and then nothing may change in memory."""
+        entries = [*entries, *(e for step in steps or [] for e in step.entries())]
+        seats = tuple(
+            SeatRecord(p.seat, p.name, digest(p.token)) for _, p in sorted(players.items())
+        )
+        if self.seq:
+            await self.store.append(self.id, self.seq, Commit(tuple(entries), move, seats))
+        else:
+            entries.insert(0, table_opened(FOUR, self.settings, first_dealer=0))
+            record = TableRecord(
+                id=self.id,
+                code_hash=digest(self.code),
+                ref=self.ref,
+                config=config_data(FOUR),
+                settings=settings_data(self.settings),
+                rules_version=RULES_VERSION,
+            )
+            await self.store.create_table(record, Commit(tuple(entries), move, seats))
+        self.seq += len(entries)
+
+    def _commit(self, steps: list[Step]) -> None:
+        """Make a stored change. Synchronous, so no view ever shows half of it."""
+        if not steps:
+            return
+        self.move += 1  # once per accepted action, and not for the deals that follow it
+        for i, step in enumerate(steps):
+            self.state = step.state
+            self.log.record(step.events, step.state)
+            if i:
+                event("dealt", table=self.ref, hand=self.log.hand_number)
+
+    async def handle(self, player: Player, request: m.Request) -> m.Rejected | None:
+        """Apply one request from a seated player. Nothing changes if it is refused.
+
+        Raises StoreError if it could not be saved; nothing has changed then either.
+        """
+        async with self.lock:
+            if self.players.get(player.seat) is not player:  # left while this waited
+                return m.Rejected(
+                    type="rejected", id=request.id, code="stale", reason="You left that seat."
+                )
+            if isinstance(request, m.Leave):
+                await self._leave(player, request.id)
+                return None
+            if self.state is None:
+                return m.Rejected(
+                    type="rejected",
+                    id=request.id,
+                    code="not_started",
+                    reason="Waiting for four players.",
+                )
+            if request.move != self.move:
+                return m.Rejected(
+                    type="rejected", id=request.id, code="stale", reason="The table has moved on."
+                )
+            seat = player.seat  # always from the token, never from the message
+            action: Action
+            match request:
+                case m.PlaceBid(bid=bid):
+                    action = EnginePlaceBid(seat, bid_in(bid))
+                case m.Pass():
+                    action = EnginePass(seat)
+                case m.Give(cards=cards):
+                    action = EngineGive(seat, tuple(card_in(c) for c in cards))
+                case m.Discard(cards=cards):
+                    action = EngineDiscard(seat, tuple(card_in(c) for c in cards))
+                case m.Play(card=card):
+                    action = EnginePlay(seat, card_in(card))
+            try:
+                steps = self._decide(self.state, action, origin="seat", request_id=request.id)
+            except IllegalAction as why:
+                return m.Rejected(type="rejected", id=request.id, code="illegal", reason=str(why))
+            await self._store([], self.players, self.move + 1, steps)
+            self._commit(steps)
             return None
-        if self.state is None:
-            return m.Rejected(
-                type="rejected",
-                id=request.id,
-                code="not_started",
-                reason="Waiting for four players.",
-            )
-        if request.move != self.move:
-            return m.Rejected(
-                type="rejected", id=request.id, code="stale", reason="The table has moved on."
-            )
-        seat = player.seat  # always from the token, never from the message
-        action: Action
-        match request:
-            case m.PlaceBid(bid=bid):
-                action = EnginePlaceBid(seat, bid_in(bid))
-            case m.Pass():
-                action = EnginePass(seat)
-            case m.Give(cards=cards):
-                action = EngineGive(seat, tuple(card_in(c) for c in cards))
-            case m.Discard(cards=cards):
-                action = EngineDiscard(seat, tuple(card_in(c) for c in cards))
-            case m.Play(card=card):
-                action = EnginePlay(seat, card_in(card))
-        try:
-            self._step(action)
-        except IllegalAction as why:
-            return m.Rejected(type="rejected", id=request.id, code="illegal", reason=str(why))
-        return None
 
     # --- views ---------------------------------------------------------------------
 
@@ -225,31 +333,33 @@ class Tables:
         settings: Settings | None = None,
         rng: random.Random | None = None,
         clock: Callable[[], float] = time.monotonic,
+        store: EventStore | None = None,
     ) -> None:
+        self.store: EventStore = store or MemoryStore()
+        self.opening = 0  # tables being stored for the first time
         self.settings = settings or Settings()
         self.rng = rng or random.SystemRandom()
         self.clock = clock
         self.tables: dict[str, Table] = {}
         self.counts: Counter[str] = Counter()
 
-    def sit(
+    async def sit(
         self, code: str | None, token: str | None, name: str
     ) -> tuple[Table, Player, str | None]:
         if code is None:
-            table = self._open()
-        else:
-            found = self.tables.get(code)
-            if found is None:
-                raise NoSuchTable
-            table = found
+            return await self._open(token, name)
+        table = self.tables.get(code)
+        if table is None:
+            raise NoSuchTable
         table.last_seen = self.clock()
-        player, notice = table.join(name, token)
+        player, notice = await table.join(name, token)
         return table, player, notice
 
-    def _open(self) -> Table:
-        if len(self.tables) >= MAX_TABLES:
-            self._evict_idle()
-        if len(self.tables) >= MAX_TABLES:
+    async def _open(self, token: str | None, name: str) -> tuple[Table, Player, str | None]:
+        """A new table with its first player. It exists only once both are stored."""
+        if len(self.tables) + self.opening >= MAX_TABLES:
+            await self._evict_idle()
+        if len(self.tables) + self.opening >= MAX_TABLES:
             raise Busy
         table = Table(
             code=secrets.token_urlsafe(16),
@@ -257,20 +367,32 @@ class Tables:
             settings=self.settings,
             rng=self.rng,
             clock=self.clock,
+            store=self.store,
+            id=secrets.token_urlsafe(16),
             last_seen=self.clock(),
         )
+        self.opening += 1
+        try:
+            player, notice = await table.join(name, token)
+        finally:
+            self.opening -= 1
         self.tables[table.code] = table
         self.counts["tables_opened"] += 1
         event("table_opened", table=table.ref)
-        return table
+        return table, player, notice
 
-    def _evict_idle(self) -> None:
+    async def _evict_idle(self) -> None:
         now = self.clock()
         for code, table in list(self.tables.items()):
             idle = now - table.last_seen > IDLE_SECONDS
             if idle and not any(p.connection for p in table.players.values()):
-                del self.tables[code]
+                if self.tables.pop(code, None) is None:
+                    continue  # another caller dropped it while this one waited
                 event("table_closed", table=table.ref)
+                try:
+                    await self.store.forget(table.id)
+                except StoreError as error:
+                    event("store_failed", table=table.ref, error=type(error).__name__)
 
     def stats(self) -> dict[str, int]:
         connected = sum(

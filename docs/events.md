@@ -22,6 +22,22 @@ Euchre's types are namespaced `chicago_euchre.<name>`, all at `v` 1 for now. If 
 
 Pushback on one point in the draft: "no secrets" covers tokens, names and codes, but euchre's log is secret by its nature (hands and the deck order). The rule that matters here is the one in ADR 0010: the log is never sent, shown or logged, and views are built from folded state.
 
+## `cause`
+`{id, origin, seat, type, body, request_id}`, shared by every event of one action. `request_id` is null unless a client sent the action. Cards and bids are as in protocol v1.
+
+| `type` | `origin` | `seat` | `body` |
+|---|---|---|---|
+| `open_table` | server | null | `{}` |
+| `seat_join` | server | the seat taken | `{}` |
+| `leave` | server | the seat given up | `{}` |
+| `deal` | server | the dealer | `{order}`, the whole deck |
+| `bid` | seat | the bidder | `{bid}` |
+| `pass` | seat | who passed | `{}` |
+| `give`, `discard` | seat | whose cards | `{cards}` |
+| `play` | seat | who played | `{card}` |
+
+In `table_opened`, `config.deck` is a list of `{rank, copies}`, the copies of that rank in each suit.
+
 ## Event types
 The ten game events are the engine's (`engine/src/chicago_euchre/model.py`), one core output each. The first, and the last two, are written by the server. A card is `{rank, suit}` as in protocol v1.
 
