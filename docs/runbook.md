@@ -13,6 +13,21 @@ Merging to `main` deploys once CI passes (`render.yaml`). A deploy restarts the 
 3. When the first deploy is live, open `/healthz` on the service's address.
 4. Smoke test from a laptop: `cd server && uv run python scripts/random_players.py wss://ADDRESS/ws --seats 4`. It prints a table code and plays until the game ends or you stop it.
 
+## The store
+With `DATABASE_URL` unset, which is how the service runs today, the log of each table is kept in memory and goes with a restart. With it set, the server writes to that Postgres and makes its tables there on start; if it cannot reach it, it does not start. The log line `{"event":"store","kind":...}` says which is in use. **Do not set it on Render yet:** nothing reads a table back after a restart, so it would store games nobody can reopen, and nothing deletes old rows.
+
+The rows hold every hand. Treat the database and its connection string as secret.
+
+To run the store's tests, point `CHICAGO_TEST_DATABASE_URL` at a throwaway Postgres you connect to directly, not through a pooler:
+
+```bash
+docker run --rm -d --name pgtest -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:55432:5432 postgres:18
+```
+
+```bash
+cd server && CHICAGO_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:55432/postgres uv run pytest -q
+```
+
 ## The page
 `web/` is built into `web/dist` during the same Render build and served by the server (ADR 0011). Render's Python build has Node: the deployed service serves the built page (checked 2026-12-24). If a build ever fails with `npm: command not found`, the previous deploy keeps running; fix it before merging more, either by installing Node in `buildCommand` or by moving the page to its own static site (a new ADR).
 

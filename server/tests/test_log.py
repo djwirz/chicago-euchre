@@ -36,8 +36,10 @@ from chicago_euchre_server.bots import pick_request
 from chicago_euchre_server.envelope import Cause, event_entry
 from chicago_euchre_server.store import (
     Commit,
+    InDoubt,
     Loaded,
     MemoryStore,
+    SeatRecord,
     Stored,
     StoreError,
     TableRecord,
@@ -57,6 +59,8 @@ class SpyStore(MemoryStore):
     def __init__(self) -> None:
         super().__init__()
         self.failing = False
+        self.doubt: str | None = None
+        """"landed" or "lost": the next append does that, and raises InDoubt."""
         self.gate: asyncio.Event | None = None
         self.records: list[TableRecord] = []
         self.commits: list[Commit] = []
@@ -75,7 +79,11 @@ class SpyStore(MemoryStore):
 
     async def append(self, table_id: str, expected_seq: int, commit: Commit) -> None:
         await self._before(commit)
-        await super().append(table_id, expected_seq, commit)
+        doubt, self.doubt = self.doubt, None
+        if doubt != "lost":
+            await super().append(table_id, expected_seq, commit)
+        if doubt:
+            raise InDoubt(SECRET_IN_ERROR)
 
     def events(self, code: str) -> tuple[Stored, ...]:
         return self.loaded(code).events
@@ -305,6 +313,116 @@ def test_an_idle_table_is_forgotten_by_the_memory_store_too(
         assert await store.load(digest(old.code)) is None and len(tables.tables) == 1
 
     asyncio.run(run())
+
+
+# --- a write nobody answered ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("doubt", ["landed", "lost"])
+def test_a_move_in_doubt_is_made_only_if_the_log_has_it(
+    tables: Tables, store: SpyStore, doubt: str
+) -> None:
+    async def run() -> None:
+        table, players = await seat(tables)
+        before = snapshot(table)
+        store.doubt = doubt
+        with pytest.raises(InDoubt):
+            await table.handle(players[1], request(table, "pass"))
+        assert snapshot(table) == before
+        await table.join("B", players[1].token)  # the phone reconnects
+        loaded = await store.load(digest(table.code))
+        assert loaded is not None
+        assert table.move == loaded.move == (2 if doubt == "landed" else 1)
+        assert table.seq == len(loaded.events) and len(table.log.bidding) == table.move - 1
+        actor = players[table.view(players[0]).acting[0]]
+        assert await table.handle(actor, request(table, "pass")) is None
+
+    asyncio.run(run())
+
+
+def test_the_next_seats_request_finds_an_unconfirmed_move(tables: Tables, store: SpyStore) -> None:
+    async def run() -> None:
+        table, players = await seat(tables)
+        unheard = request(table, "pass")
+        store.doubt = "landed"
+        with pytest.raises(InDoubt):
+            await table.handle(players[1], unheard)
+        reply = await table.handle(players[2], request(table, "pass"))  # from the old view
+        assert reply is not None and reply.code == "stale" and table.move == 2
+
+    asyncio.run(run())
+
+
+def test_a_fourth_join_in_doubt_deals_but_frees_the_seat_nobody_was_told_of(
+    tables: Tables, store: SpyStore
+) -> None:
+    async def run() -> None:
+        table, _ = await seat(tables, "ABC")
+        store.doubt = "landed"
+        with pytest.raises(InDoubt):
+            await tables.sit(table.code, None, "D")
+        _, di, _ = await tables.sit(table.code, None, "Di")
+        assert di.seat == 3 and table.state is not None and table.move == 1
+        assert [e.type.split(".")[1] for e in (await loaded_events(store, table))][-4:] == [
+            "seat_taken",
+            "hand_dealt",
+            "seat_left",
+            "seat_taken",
+        ]
+
+    asyncio.run(run())
+
+
+async def loaded_events(store: SpyStore, table: Table) -> tuple[Stored, ...]:
+    loaded = await store.load(digest(table.code))
+    assert loaded is not None
+    return loaded.events
+
+
+# --- a phone that goes while it is being seated ------------------------------------------
+
+
+@pytest.mark.parametrize("already", ["", "ABC"])
+def test_a_phone_that_closes_while_being_seated_holds_no_seat(
+    store: SpyStore, already: str
+) -> None:
+    tables = Tables(rng=random.Random(7), store=store)
+    app = create_app(tables=tables)
+
+    async def run() -> None:
+        code = None
+        if already:
+            code = (await seat(tables, already))[0].code
+        inbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        hello = {"type": "hello", "v": m.VERSION, "token": None, "table": code, "name": "Di"}
+        inbox.put_nowait({"type": "websocket.connect"})
+        inbox.put_nowait({"type": "websocket.receive", "text": json.dumps(hello)})
+        sent: list[Any] = []
+
+        async def send(message: Any) -> None:
+            sent.append(message)
+
+        scope = {"type": "websocket", "path": "/ws", "headers": [], "query_string": b""}
+        store.gate = asyncio.Event()
+        phone = asyncio.create_task(app(scope, inbox.get, send))
+        await asyncio.sleep(0.05)
+        inbox.put_nowait({"type": "websocket.disconnect", "code": 1001})
+        await asyncio.sleep(0.05)
+        store.gate.set()
+        await asyncio.wait_for(phone, 5)
+
+        (table,) = tables.tables.values()
+        assert sorted(table.players) == list(range(len(already)))
+        assert [s.name for s in (await loaded_seats(store, table))] == list(already)
+        assert [m_["type"] for m_ in sent] == ["websocket.accept"]
+
+    asyncio.run(run())
+
+
+async def loaded_seats(store: SpyStore, table: Table) -> tuple[SeatRecord, ...]:
+    loaded = await store.load(digest(table.code))
+    assert loaded is not None
+    return loaded.seats
 
 
 # --- what the log holds ------------------------------------------------------------------
