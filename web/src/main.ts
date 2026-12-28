@@ -7,6 +7,7 @@ import './style.css';
 import { announcements } from './announce.ts';
 import { TableClient, tokenKey } from './client.ts';
 import type { View } from './protocol.ts';
+import { mountRules } from './rules.ts';
 import { mountTable } from './table.ts';
 
 const app = document.getElementById('app')!;
@@ -96,6 +97,8 @@ function play(name: string, table: string | null): void {
   });
   addEventListener('online', () => client.retryNow());
 }
+
+mountRules(document.body);
 
 const table = tableFromHash();
 const name = localStorage.getItem(NAME_KEY);
