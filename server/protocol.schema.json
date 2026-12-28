@@ -93,6 +93,32 @@
       "title": "Card",
       "type": "object"
     },
+    "Closing": {
+      "additionalProperties": false,
+      "description": "The server is about to close this connection, and why.\n\nA close frame the server sends does not reach the client through the live host's proxy,\nso the code travels here too (ADR 0015). Close your end on receiving this.",
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "integer"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "type": {
+          "const": "closing",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "code",
+        "reason"
+      ],
+      "title": "Closing",
+      "type": "object"
+    },
     "Contract": {
       "additionalProperties": false,
       "properties": {
@@ -841,6 +867,9 @@
     },
     {
       "$ref": "#/$defs/Rejected"
+    },
+    {
+      "$ref": "#/$defs/Closing"
     }
   ]
 }

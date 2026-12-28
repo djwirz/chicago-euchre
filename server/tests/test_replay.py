@@ -32,7 +32,7 @@ from chicago_euchre_server.store import (
 from chicago_euchre_server.store_postgres import PostgresStore
 from chicago_euchre_server.tables import Table, Tables
 
-from .helpers import Client, Phone
+from .helpers import Client, Phone, assert_closed
 from .postgres import database_url
 from .test_log import SpyStore, play_a_game, request, seat
 from .test_wire import act, drop_all, seat_four
@@ -71,9 +71,7 @@ def refused(tc: TestClient, code: str, token: str | None, close_code: int) -> No
     with tc.websocket_connect("/ws") as ws:
         client = Client(ws, [])
         client.hello("Ann", table=code, token=token)
-        with pytest.raises(WebSocketDisconnect) as closed:
-            client.ws.receive_text()
-        assert closed.value.code == close_code
+        assert_closed(client.ws, close_code)
 
 
 def reconnect(phones: list[Phone], tc: TestClient, code: str) -> None:
@@ -143,8 +141,7 @@ def test_after_a_restart_a_stranger_gets_only_a_seat_that_was_given_up(
         cy.connect(code)
         assert cy.client
         cy.client.request("leave")
-        with pytest.raises(WebSocketDisconnect):
-            cy.client.ws.receive_text()
+        assert_closed(cy.client.ws, 4002)
         cy.closed_by_server()
     with server(make_store()) as later:
         ed = Phone(later, "Ed")
@@ -241,9 +238,7 @@ def test_a_server_whose_copy_is_behind_reads_the_table_again() -> None:
         asyncio.run(elsewhere())
         assert bo.client
         bo.client.request("pass")  # from the old copy's view
-        with pytest.raises(WebSocketDisconnect) as closed:
-            bo.client.ws.receive_text()
-        assert closed.value.code == 1013
+        assert_closed(bo.client.ws, 1013)
         bo.closed_by_server()
         assert ann.client
         with pytest.raises(WebSocketDisconnect):

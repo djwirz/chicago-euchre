@@ -9,7 +9,6 @@ from typing import Any
 
 import pytest
 from chicago_euchre import Settings
-from fastapi import WebSocketDisconnect
 from starlette.testclient import TestClient
 
 from chicago_euchre_server import messages as m
@@ -29,7 +28,7 @@ from chicago_euchre_server.store import (
 )
 from chicago_euchre_server.tables import IDLE_SECONDS, Player, Table, Tables
 
-from .helpers import Client, Phone
+from .helpers import Client, Phone, assert_closed
 from .test_wire import act, drop_all, seat_four, who_acts
 
 SECRET_IN_ERROR = "row (A-spades) was not saved"
@@ -104,9 +103,7 @@ def snapshot(table: Table) -> tuple[Any, ...]:
 
 
 def assert_closed_unsaved(client: Client) -> None:
-    with pytest.raises(WebSocketDisconnect) as closed:
-        client.ws.receive_text()
-    assert closed.value.code == 1013
+    assert_closed(client.ws, 1013)
 
 
 def refused_hello(tc: TestClient, name: str, table: str | None, token: str | None = None) -> None:

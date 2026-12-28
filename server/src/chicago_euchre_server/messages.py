@@ -196,5 +196,18 @@ class Rejected(Message):
     """For showing to the player."""
 
 
-ServerMessage = Annotated[View | Rejected, Field(discriminator="type")]
-server_message: TypeAdapter[View | Rejected] = TypeAdapter(ServerMessage)
+class Closing(Message):
+    """The server is about to close this connection, and why.
+
+    A close frame the server sends does not reach the client through the live host's proxy,
+    so the code travels here too (ADR 0015). Close your end on receiving this.
+    """
+
+    type: Literal["closing"]
+    code: int
+    """One of the close codes in docs/protocol.md."""
+    reason: str
+
+
+ServerMessage = Annotated[View | Rejected | Closing, Field(discriminator="type")]
+server_message: TypeAdapter[View | Rejected | Closing] = TypeAdapter(ServerMessage)

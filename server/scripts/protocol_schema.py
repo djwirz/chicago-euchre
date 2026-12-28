@@ -18,7 +18,7 @@ PATH = Path(__file__).resolve().parent.parent / "protocol.schema.json"
 
 
 def schema() -> str:
-    both = TypeAdapter(m.ClientMessageType | m.View | m.Rejected)
+    both = TypeAdapter(m.ClientMessageType | m.View | m.Rejected | m.Closing)
     return json.dumps(both.json_schema(), indent=2, sort_keys=True) + "\n"
 
 

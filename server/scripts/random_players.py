@@ -38,6 +38,9 @@ async def bot(
         )
         async for raw in ws:
             message = m.server_message.validate_json(raw)
+            if isinstance(message, m.Closing):
+                print(f"{name}: closed, {message.reason}", flush=True)
+                return
             if isinstance(message, m.Rejected):
                 continue
             if not ready.done():

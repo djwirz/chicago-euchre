@@ -174,3 +174,35 @@ describe('backoff', () => {
     expect(backoff(0, 0)).toBe(500);
   });
 });
+
+describe('closing', () => {
+  it('acts on the message without waiting for a close frame', () => {
+    const { client, sockets, timers } = setup();
+    sockets[0]!.open();
+    sockets[0]!.say({ type: 'closing', code: 4004, reason: 'no such table' });
+    expect(client.status).toBe('missing');
+    expect(sockets[0]!.closed).toBe(true);
+    sockets[0]!.drop(1006);
+    expect(client.status).toBe('missing');
+    expect(timers).toHaveLength(0);
+  });
+
+  it('does not take the seat back from the phone that replaced it', () => {
+    const { client, sockets, timers } = setup();
+    sockets[0]!.open();
+    sockets[0]!.say(view());
+    sockets[0]!.say({ type: 'closing', code: 4001, reason: 'opened somewhere else' });
+    sockets[0]!.drop(1006);
+    expect(client.status).not.toBe('reconnecting');
+    expect(timers).toHaveLength(0);
+  });
+
+  it('reconnects once after a close worth retrying', () => {
+    const { client, sockets, timers } = setup();
+    sockets[0]!.open();
+    sockets[0]!.say({ type: 'closing', code: 1013, reason: 'not saved' });
+    sockets[0]!.drop(1006);
+    expect(client.status).toBe('reconnecting');
+    expect(timers).toHaveLength(1);
+  });
+});
