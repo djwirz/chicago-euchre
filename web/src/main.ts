@@ -6,6 +6,7 @@ import '@djwirzz/components/status-banner';
 import './style.css';
 import { announcements } from './announce.ts';
 import { TableClient, tokenKey } from './client.ts';
+import { MISSING_WORDS, reloadOnNewLink } from './link.ts';
 import type { View } from './protocol.ts';
 import { mountRules } from './rules.ts';
 import { mountTable } from './table.ts';
@@ -78,6 +79,7 @@ function play(name: string, table: string | null): void {
   let spoken: View | null = null;
   let spokenRefusal: unknown = null;
   client.subscribe(() => {
+    banner.label = client.status === 'missing' ? MISSING_WORDS : '';
     banner.status = client.status === 'live' ? '' : client.status === 'reconnecting' ? 'connecting' : client.status;
     const view = client.view;
     if (view && view !== spoken) {
@@ -99,6 +101,7 @@ function play(name: string, table: string | null): void {
 }
 
 mountRules(document.body);
+reloadOnNewLink();
 
 const table = tableFromHash();
 const name = localStorage.getItem(NAME_KEY);
