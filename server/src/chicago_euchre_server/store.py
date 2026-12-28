@@ -12,6 +12,7 @@ The contract (`tests/test_store.py`):
 - Only `InDoubt` leaves it unknown which. `has` then says, by an event's id.
 - `(table id, seq)` is unique. `append` raises `Conflict` unless the table is at `expected_seq`.
 - The store assigns `seq` and `recorded_at`.
+- A frozen table is still loaded, marked so, and takes no more writes (`Conflict`).
 """
 
 from __future__ import annotations
@@ -103,6 +104,7 @@ class Loaded:
     move: int
     seats: tuple[SeatRecord, ...]
     events: tuple[Stored, ...]
+    frozen: bool = False
 
 
 class EventStore(Protocol):
@@ -126,6 +128,12 @@ class EventStore(Protocol):
     async def forget(self, table_id: str) -> None:
         """The server has dropped an idle table from memory. A durable store keeps it."""
 
+    async def freeze(self, table_id: str) -> None:
+        """Its log does not replay: keep it as it is, and write nothing more to it."""
+
+    async def expire(self, days: int) -> int:
+        """Delete tables with no move or seat change for this many days. How many went."""
+
 
 @dataclass
 class _Held:
@@ -134,6 +142,7 @@ class _Held:
     seats: tuple[SeatRecord, ...]
     # One JSON text per event, as a database would hold it: nothing is shared with the caller.
     rows: list[str]
+    frozen: bool = False
 
 
 def now() -> str:
@@ -189,7 +198,9 @@ class MemoryStore:
     async def append(self, table_id: str, expected_seq: int, commit: Commit) -> None:
         held = self._tables.get(table_id)
         if held is None:
-            raise StoreError("no such table")
+            raise Conflict("no such table")
+        if held.frozen:
+            raise Conflict("the table is frozen")
         if len(held.rows) != expected_seq:
             raise Conflict(f"table is at {len(held.rows)}, not {expected_seq}")
         held.rows.extend(_rows(table_id, expected_seq, commit.entries))
@@ -201,7 +212,14 @@ class MemoryStore:
             return None
         held = self._tables[table_id]
         events = tuple(Stored(**json.loads(row)) for row in held.rows)
-        return Loaded(held.table, held.move, held.seats, events)
+        return Loaded(held.table, held.move, held.seats, events, held.frozen)
+
+    async def freeze(self, table_id: str) -> None:
+        if table_id in self._tables:
+            self._tables[table_id].frozen = True
+
+    async def expire(self, days: int) -> int:
+        return 0  # nothing here outlives the idle tables that `forget` drops
 
     async def forget(self, table_id: str) -> None:
         held = self._tables.pop(table_id, None)

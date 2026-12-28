@@ -7,12 +7,13 @@ import psycopg
 import pytest
 from chicago_euchre import Settings
 
+from chicago_euchre_server.replay import replay
 from chicago_euchre_server.store import InDoubt, StoreError, digest
 from chicago_euchre_server.store_postgres import Connection, PostgresStore
 from chicago_euchre_server.tables import Tables
 
 from .postgres import database_url, postgres_store
-from .test_log import play_a_game, replay
+from .test_log import play_a_game
 from .test_store import ANN, TABLE, commit
 
 
@@ -123,7 +124,7 @@ def test_a_whole_game_is_rebuilt_from_what_postgres_holds() -> None:
             table = await play_a_game(tables, 1)
             loaded = await store.load(digest(table.code))
             assert loaded is not None
-            assert replay(loaded.events) == table.state
+            assert replay(loaded).state == table.state
             assert loaded.move == table.move and len(loaded.events) == table.seq
             assert [s.token_hash for s in loaded.seats] == [
                 digest(table.players[s].token) for s in range(4)

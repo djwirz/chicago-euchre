@@ -173,11 +173,12 @@ class PostgresStore:
         async def work(conn: Connection) -> None:
             # The update locks the table's row, so the count below cannot move under us.
             updated = await conn.execute(
-                "UPDATE tables SET move = %s, last_active_at = now() WHERE id = %s",
+                "UPDATE tables SET move = %s, last_active_at = now()"
+                " WHERE id = %s AND status = 'open'",
                 (commit.move, table_id),
             )
             if updated.rowcount != 1:
-                raise StoreError("no such table")
+                raise Conflict("no such open table")
             found = await conn.execute(
                 "SELECT COALESCE(MAX(seq), 0) FROM events WHERE room = %s", (table_id,)
             )
@@ -198,14 +199,15 @@ class PostgresStore:
     async def load(self, code_hash: str) -> Loaded | None:
         async def work(conn: Connection) -> Loaded | None:
             found = await conn.execute(
-                "SELECT id, code_hash, ref, config, settings, rules_version, move FROM tables"
+                "SELECT id, code_hash, ref, config, settings, rules_version, move, status"
+                " FROM tables"
                 " WHERE code_hash = %s FOR SHARE",
                 (code_hash,),
             )
             row = await found.fetchone()
             if row is None:
                 return None
-            table, move = TableRecord(*row[:6]), row[6]
+            table, move, frozen = TableRecord(*row[:6]), row[6], row[7] != "open"
             seats = await conn.execute(
                 "SELECT seat, name, token_hash FROM seats WHERE table_id = %s ORDER BY seat",
                 (table.id,),
@@ -216,12 +218,28 @@ class PostgresStore:
                 " WHERE room = %s ORDER BY seq",
                 (table.id,),
             )
-            return Loaded(table, move, held, tuple([Stored(*r) async for r in events]))
+            return Loaded(table, move, held, tuple([Stored(*r) async for r in events]), frozen)
 
         return await self._read(work)
 
     async def forget(self, table_id: str) -> None:
-        """Kept. Deleting old rows is retention's job, not built yet."""
+        """Kept, to be read back. Deleting old rows is `expire`'s job."""
+
+    async def freeze(self, table_id: str) -> None:
+        async def work(conn: Connection) -> None:
+            await conn.execute("UPDATE tables SET status = 'frozen' WHERE id = %s", (table_id,))
+
+        await self._read(work)  # safe to run twice
+
+    async def expire(self, days: int) -> int:
+        async def work(conn: Connection) -> int:
+            gone = await conn.execute(
+                "DELETE FROM tables WHERE last_active_at < now() - make_interval(days => %s)",
+                (days,),
+            )
+            return gone.rowcount
+
+        return await self._read(work)
 
 
 async def _insert(conn: Connection, table_id: str, after_seq: int, commit: Commit) -> None:

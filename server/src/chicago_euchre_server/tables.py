@@ -1,8 +1,9 @@
 """Tables, seats and turns.
 
 Every change is decided, stored, and only then made in memory (ADR 0010, ADR 0012), so what the
-players see is always what was kept. With no database the store is memory too, so a restart
-still loses every table (ADR 0008).
+players see is always what was kept. A table that is not in memory is read back from the store
+(ADR 0014). With no database the store is memory too, so a restart still loses every table
+(ADR 0008).
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ from .envelope import (
     settings_data,
     table_opened,
 )
+from .replay import Unreplayable, replay
 from .store import (
     Commit,
     Entry,
@@ -108,8 +110,10 @@ class Bucket:
 @dataclass
 class Player:
     seat: int
-    token: str
+    token_hash: str
     name: str
+    token: str = ""
+    """Known once its phone has shown it: a table read back from the store has only hashes."""
     connection: object | None = None
 
 
@@ -168,9 +172,12 @@ class Table:
     def player_with(self, token: str | None) -> Player | None:
         if token is None:
             return None
-        return next(
-            (p for p in self.players.values() if secrets.compare_digest(p.token, token)), None
-        )
+        shown = digest(token)
+        for player in self.players.values():
+            if secrets.compare_digest(player.token_hash, shown):
+                player.token = token
+                return player
+        return None
 
     async def join(self, name: str, token: str | None) -> tuple[Player, str | None]:
         """Resume the seat a token holds, or take the lowest free one."""
@@ -179,13 +186,15 @@ class Table:
             held = self.player_with(token)
             if held is not None:
                 if held.name != name:
-                    renamed = {**self.players, held.seat: Player(held.seat, held.token, name)}
+                    new_name = Player(held.seat, held.token_hash, name)
+                    renamed = {**self.players, held.seat: new_name}
                     await self._change([], renamed, self.move, lambda: setattr(held, "name", name))
                 return held, None
             free = [s for s in range(FOUR.seats) if s not in self.players]
             if not free:
                 raise TableFull
-            player = Player(free[0], secrets.token_urlsafe(24), name)
+            secret = secrets.token_urlsafe(24)
+            player = Player(free[0], digest(secret), name, secret)
             players = {**self.players, player.seat: player}
             steps: list[Step] = []
             if self.state is None and len(players) == FOUR.seats:
@@ -273,9 +282,7 @@ class Table:
         """Store one change, then make it with `apply_`. Raises StoreError, and then nothing
         has changed in memory."""
         entries = [*entries, *(e for step in steps or [] for e in step.entries())]
-        seats = tuple(
-            SeatRecord(p.seat, p.name, digest(p.token)) for _, p in sorted(players.items())
-        )
+        seats = tuple(SeatRecord(p.seat, p.name, p.token_hash) for _, p in sorted(players.items()))
         if self.seq:
             try:
                 await self.store.append(self.id, self.seq, Commit(tuple(entries), move, seats))
@@ -409,15 +416,14 @@ class Tables:
         self.clock = clock
         self.tables: dict[str, Table] = {}
         self.counts: Counter[str] = Counter()
+        self.loading: dict[str, asyncio.Task[Table]] = {}
 
     async def sit(
         self, code: str | None, token: str | None, name: str
     ) -> tuple[Table, Player, str | None]:
         if code is None:
             return await self._open(token, name)
-        table = self.tables.get(code)
-        if table is None:
-            raise NoSuchTable
+        table = self.tables.get(code) or await self._restore(code)
         table.last_seen = self.clock()
         player, notice = await table.join(name, token)
         return table, player, notice
@@ -447,6 +453,57 @@ class Tables:
         self.counts["tables_opened"] += 1
         event("table_opened", table=table.ref)
         return table, player, notice
+
+    async def _restore(self, code: str) -> Table:
+        """Read a table back. Phones that arrive together share one reading of it."""
+        task = self.loading.get(code)
+        if task is None:
+            task = self.loading[code] = asyncio.create_task(self._load(code))
+            task.add_done_callback(lambda _: self.loading.pop(code, None))
+        return await asyncio.shield(task)
+
+    async def _load(self, code: str) -> Table:
+        started = time.perf_counter()
+        loaded = await self.store.load(digest(code))
+        if loaded is None or loaded.frozen:
+            raise NoSuchTable
+        record = loaded.table
+        try:
+            found = replay(loaded)
+        except Unreplayable as error:
+            await self.store.freeze(record.id)
+            event("table_frozen", table=record.ref, why=error.why, seq=error.seq)
+            raise NoSuchTable from None
+        if len(self.tables) + self.opening >= MAX_TABLES:
+            await self._evict_idle()
+        if len(self.tables) + self.opening >= MAX_TABLES:
+            raise Busy
+        table = self.tables[code] = Table(
+            code=code,
+            ref=record.ref,
+            settings=found.settings,
+            rng=self.rng,
+            clock=self.clock,
+            store=self.store,
+            id=record.id,
+            players={s.seat: Player(s.seat, s.token_hash, s.name) for s in found.seats},
+            state=found.state,
+            move=found.move,
+            log=found.log,
+            last_seen=self.clock(),
+            seq=found.seq,
+        )
+        ms = round((time.perf_counter() - started) * 1000)
+        event("table_restored", table=table.ref, events=table.seq, ms=ms)
+        return table
+
+    def drop(self, table: Table) -> bool:
+        """Forget a table that has fallen behind its log, so the next phone reads it afresh."""
+        if self.tables.get(table.code) is not table:
+            return False
+        del self.tables[table.code]
+        event("table_dropped", table=table.ref)
+        return True
 
     async def _evict_idle(self) -> None:
         now = self.clock()

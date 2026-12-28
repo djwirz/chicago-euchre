@@ -90,6 +90,20 @@ def test_a_table_is_created_once_and_an_unknown_one_takes_nothing(make_store: Ma
     asyncio.run(run())
 
 
+def test_a_frozen_table_is_still_read_but_takes_nothing_more(make_store: MakeStore) -> None:
+    async def run() -> None:
+        async with make_store() as store:
+            await store.create_table(TABLE, commit("a"))
+            await store.freeze(TABLE.id)
+            with pytest.raises(Conflict):
+                await store.append(TABLE.id, 1, commit("b", move=9))
+            loaded = await store.load("code-hash")
+            assert loaded is not None and loaded.frozen
+            assert loaded.move == 0 and [e.id for e in loaded.events] == ["a"]
+
+    asyncio.run(run())
+
+
 def test_the_memory_store_drops_a_forgotten_table() -> None:
     async def run() -> None:
         store = MemoryStore()
