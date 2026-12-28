@@ -18,7 +18,8 @@ import {
 import type { TableClient } from './client.ts';
 import { TrickPacer } from './pacer.ts';
 import { handSummary, leadSeat, namesBySeat, playStatus, scoreRows } from './play.ts';
-import type { SeatInfo, View } from './protocol.ts';
+import type { Card, SeatInfo, View } from './protocol.ts';
+import { aloneLine, choiceLabel, received, receivedLine, swapChoice, swapStatus, youSitOut } from './swap.ts';
 
 interface Screen {
   key: string;
@@ -32,9 +33,15 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTMLE
   return node;
 };
 
-/** A card count means nothing before the deal, so it is left out then. */
+/** A card count means nothing before the deal, or for a seat that is sitting out, so it is left
+ * out then. A partner still choosing what to pass is not shown as sitting out yet. The shorter
+ * label also leaves the side seats room for their names. */
 export function ringPlayers(view: Pick<View, 'phase' | 'players'>): (SeatInfo | (Omit<SeatInfo, 'cards'> & { cards: null }))[] {
-  return view.phase === 'waiting' ? view.players.map((p) => ({ ...p, cards: null })) : view.players;
+  return view.players.map((p) => {
+    if (view.phase === 'waiting') return { ...p, cards: null };
+    if (view.phase === 'give') return { ...p, sitting_out: false };
+    return p.sitting_out ? { ...p, cards: null } : p;
+  });
 }
 
 function ring(): { node: HTMLElementTagNameMap['pb-seat-ring']; update(view: View): void } {
@@ -55,17 +62,19 @@ export function mountTable(body: HTMLElement, client: TableClient, inviteUrl: (t
   let screen: Screen | null = null;
   let latest: View | null = null;
   let fed: View | null = null;
+  // The hand you held while cards were being passed, so the discard can say what arrived.
+  let before: { hand_number: number; hand: Card[] } | null = null;
+  const arrived = (view: View): Card[] =>
+    before && before.hand_number === view.hand_number && swapChoice(view.legal)?.kind === 'discard'
+      ? received(before.hand, view.hand)
+      : [];
   const render = (view: View): void => {
     const key =
       view.phase === 'waiting'
         ? 'waiting'
-        : view.phase === 'bid'
-          ? 'bid'
-          : view.phase === 'play'
-            ? 'play'
-            : view.phase === 'over'
-              ? 'over'
-              : 'swap';
+        : view.phase === 'give' || view.phase === 'discard'
+          ? 'swap'
+          : view.phase;
     if (!screen || screen.key !== key) {
       screen =
         key === 'waiting'
@@ -74,7 +83,7 @@ export function mountTable(body: HTMLElement, client: TableClient, inviteUrl: (t
             ? bidding(client)
             : key === 'play' || key === 'over'
               ? playing(client, pacer, key === 'over')
-              : swapping();
+              : swapping(client, arrived);
       body.replaceChildren(screen.root);
     }
     screen.update(view);
@@ -85,6 +94,7 @@ export function mountTable(body: HTMLElement, client: TableClient, inviteUrl: (t
     if (view !== fed) {
       pacer.feed(view);
       fed = view;
+      if (view.phase === 'give') before = { hand_number: view.hand_number, hand: view.hand };
     }
     latest = view;
     render(view);
@@ -210,7 +220,9 @@ function playing(client: TableClient, pacer: TrickPacer, over: boolean): Screen 
   leave.setAttribute('confirm-label', 'Tap again to leave');
   leave.variant = 'secondary';
   leave.addEventListener('pb-confirm', () => client.send({ type: 'leave' }));
-  root.append(line, hand);
+  const out = el('p', 'You are sitting out this hand.');
+  out.className = 'muted';
+  root.append(line, out, hand);
   if (over) root.append(leave);
 
   return {
@@ -245,29 +257,72 @@ function playing(client: TableClient, pacer: TrickPacer, over: boolean): Screen 
             ? ''
             : `${seatName(view, next)} to play.`;
       hand.reason = client.rejected?.reason ?? '';
-      hand.hidden = over && view.hand.length === 0;
+      const sitting = !over && youSitOut(view);
+      out.hidden = !sitting;
+      hand.hidden = sitting || (over && view.hand.length === 0);
     },
   };
 }
 
-/** Passing and discarding cards (going alone) is slice 3B-4. */
-function swapping(): Screen {
+/** Going alone: partners pass cards to the bidder, who then discards back down. */
+function swapping(client: TableClient, arrived: (view: View) => Card[]): Screen {
   const { root, ring: r } = frame();
   const b = board();
   root.prepend(b.node);
-  const line = el('p', 'Going alone passes cards between partners first. That part of the page is not built yet.');
-  line.className = 'muted';
+  const contract = el('p');
+  const status = el('p');
+  const news = el('p');
   const hand = el('pb-hand');
-  hand.mode = 'play';
-  hand.legal = [];
-  root.append(line, hand);
+  const press = el('pb-button');
+  press.variant = 'primary';
+
+  let chosen: Card[] = [];
+  let held = '';
+  let latest: View | null = null;
+  // The button works only with exactly as many cards as `legal` asks for.
+  const arm = (): void => {
+    const choice = latest && swapChoice(latest.legal);
+    press.hidden = !choice;
+    press.disabled = !choice || client.busy || chosen.length !== choice.count;
+    press.textContent = choice ? choiceLabel(choice) : '';
+  };
+  hand.addEventListener('pb-select', (event) => {
+    chosen = (event as CustomEvent<{ cards: Card[] }>).detail.cards;
+    arm();
+  });
+  press.addEventListener('click', () => {
+    const choice = latest && swapChoice(latest.legal);
+    if (!choice || chosen.length !== choice.count) return;
+    client.send({ type: choice.kind, cards: chosen });
+    arm();
+  });
+  root.append(contract, status, news, hand, press);
+
   return {
     key: 'swap',
     root,
     update(view) {
+      latest = view;
       r.update(view);
       b.update(view);
+      const choice = swapChoice(view.legal);
+      // The hand drops its selection when its cards change, so the page does too.
+      const now = JSON.stringify([view.hand_number, view.phase, view.hand]);
+      if (now !== held) {
+        held = now;
+        chosen = [];
+      }
+      contract.textContent = aloneLine(view);
+      status.textContent = swapStatus(view);
+      news.textContent = receivedLine(arrived(view));
+      news.hidden = news.textContent === '';
+      hand.mode = choice ? 'choose' : 'play';
+      hand.legal = view.legal;
       hand.cards = view.hand;
+      hand.disabled = client.busy;
+      hand.reason = client.rejected?.reason ?? '';
+      hand.hidden = view.hand.length === 0;
+      arm();
     },
   };
 }
