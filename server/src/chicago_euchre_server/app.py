@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from . import messages
+from .store import StoreError
 from .tables import Bucket, Busy, NoSuchTable, Player, Table, TableFull, Tables, event, log
 
 MAX_MESSAGE = 4096
@@ -128,6 +129,13 @@ def create_app(
     def healthz() -> dict[str, int | str]:
         return {"status": "ok", **registry.stats()}
 
+    def not_saved(error: StoreError, ref: str | None) -> Close:
+        """Nothing changed. The client reconnects, with backoff, and gets the true view."""
+        registry.counts["errors"] += 1
+        # The class only: a database's message can quote a row, and rows hold cards.
+        event("store_failed", table=ref, error=type(error).__name__)
+        return Close(TRY_LATER, "not saved")
+
     async def hello(socket: WebSocket) -> messages.Hello:
         try:
             first = await asyncio.wait_for(_receive(socket), HELLO_SECONDS)
@@ -154,8 +162,10 @@ def create_app(
             if player.connection is not connection:
                 raise Close(TAKEN_OVER, "opened somewhere else")
             table.last_seen = registry.clock()
-            before = table.move
-            refused = table.handle(player, message)
+            try:
+                refused = await table.handle(player, message)
+            except StoreError as error:
+                raise not_saved(error, table.ref) from None
             if refused:
                 registry.counts["rejected"] += 1
                 connection.send(refused)
@@ -163,8 +173,7 @@ def create_app(
                 broadcast(table)
                 raise Close(LEFT, "you left the table")
             else:
-                if table.move != before:
-                    registry.counts["moves"] += 1
+                registry.counts["moves"] += 1  # everything accepted but leaving is one
                 broadcast(table, asker=player, ack=message.id)
 
     @app.websocket("/ws")
@@ -181,13 +190,15 @@ def create_app(
         try:
             first = await hello(socket)
             try:
-                table, player, notice = registry.sit(first.table, first.token, first.name)
+                table, player, notice = await registry.sit(first.table, first.token, first.name)
             except NoSuchTable:
                 raise Close(NO_SUCH_TABLE, "no such table") from None
             except TableFull:
                 raise Close(TABLE_FULL, "the table is full") from None
             except Busy:
                 raise Close(TRY_LATER, "no room just now") from None
+            except StoreError as error:
+                raise not_saved(error, None) from None
 
             # One connection per seat. Take the seat first, then tell the old one to go.
             previous = table.connect(player, connection)
