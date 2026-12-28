@@ -3,9 +3,9 @@
 A phone-first web table for a family's bid euchre game: join by link, take a seat, and the app deals, enforces the rules and keeps score. Use they/them for Dan.
 
 ## Status
-Slice 1, the rules engine, is in `engine/` (ADR 0006). Slice 2, the server and protocol, is in `server/` (ADRs 0007, 0008, `docs/protocol.md`). Slice 3 is two PRs: A deploys the server to Render's free tier (ADR 0009, `render.yaml`, `docs/runbook.md`), B is the phone page in `web/` (ADR 0011), served by the same Render service. The page can join and sit, bid, pass and discard when going alone, and play a hand, and shows the rules. Tables survive a restart (slice 4: the event store and replay, ADRs 0012 to 0014, switched on with Neon on 2026-12-28, `docs/runbook.md`). Six seats are not built; a whole game to 40 on the page is slice 4's goal, not claimed yet. Read `docs/spec.md` and `docs/rules.md` first.
+Set down for a while on 2026-12-28; nothing is in flight. Four-handed play is live: the rules engine in `engine/` (ADR 0006), the server in `server/` (ADRs 0007, 0008, 0015, `docs/protocol.md`), the phone page in `web/` (ADR 0011), on Render's free tier (ADR 0009, `render.yaml`, `docs/runbook.md`), with games stored in Neon Postgres (ADRs 0010, 0012 to 0014). Slice 4 is not claimed: no people have played a whole game to 40 on the page. Six seats are next and not started. Read `docs/spec.md` (section 8 says where to pick up) and `docs/rules.md` first.
 
-Slice 3B is under way. Work comes from approved slice issues (see "Unattended and cloud sessions" below). Rules questions still go to Dan, never to another variant of the game: a slice that touches rules must say so in its "Needs from Dan" field, or you stop and ask.
+Work comes from approved slice issues (see "Unattended and cloud sessions" below). Rules questions still go to Dan, never to another variant of the game: a slice that touches rules must say so in its "Needs from Dan" field, or you stop and ask.
 
 ## How we work
 - Pull requests only. Never push to `main`. Merged PRs are the project's record.

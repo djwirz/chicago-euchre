@@ -7,6 +7,12 @@
 ## Releasing
 Merging to `main` deploys once CI passes (`render.yaml`); seen working on 2026-12-28. Afterwards, check on the service that the live commit matches `main`. If nothing deployed, check that Render's GitHub app has access to this repository, and deploy by hand: **Manual Deploy → Deploy latest commit**. A deploy restarts the server; the store below keeps the tables. Do not merge while a game is being played.
 
+## Coming back after a break
+- Open `/healthz` and wait up to a minute. Then open a table and check the log line says `PostgresStore`; if the server does not start, look at the database first, in Neon.
+- Old tables will be gone after eight weeks without a move. That is expected.
+- Both services are on free plans, which change. Check their current limits before relying on the ones written here.
+- Run the checks in `README.md` from a fresh install before changing anything: versions will have moved.
+
 ## Setting it up (once)
 1. In the Render dashboard choose **New → Blueprint** and connect the `chicago-euchre` repository. Render reads `render.yaml`.
 2. Keep the plan on **Free**. Nothing here needs a paid plan.
@@ -21,7 +27,7 @@ The rows hold every hand. Treat the database and its connection string as secret
 ### Switching it on (done 2026-12-28)
 The live service has `DATABASE_URL` set, to a Neon Free project in Oregon. The steps are kept for setting it up again.
 
-What was checked: four scripted players made some moves, the service was restarted from the dashboard, and all four seats rejoined with the same hand, move and score (`table_restored` in the log). Not checked yet: a real phone, a game carried across a deploy, or one resumed after the service or database has gone to sleep.
+What was checked: four scripted players made some moves, the service was restarted from the dashboard, and all four seats rejoined with the same hand, move and score (`table_restored` in the log). Later deploys the same day still started with `PostgresStore`. Not checked yet: a real phone, a game carried across a deploy, or one resumed after the service or database has gone to sleep.
 
 The first deploy with the variable set timed out after fifteen minutes with no output from the app. Deploying again, unchanged, worked. The cause is not known.
 
@@ -30,7 +36,7 @@ The first deploy with the variable set timed out after fifteen minutes with no o
 3. **Give it to Render.** Pick a time when nobody is playing. Open the `chicago-euchre` service, then **Environment**, add a variable with the key `DATABASE_URL` and the string as its value, and choose **Save, rebuild, and deploy**. Do not put it in `render.yaml`.
 4. **Check it started.** In the service's logs find `{"event":"store","kind":"PostgresStore"}`, and see that `/healthz` answers. If the deploy fails, the old one keeps running; check the string.
 5. **Check a table survives.** Open a table on a phone. Fill the other seats with `uv run python scripts/random_players.py wss://ADDRESS/ws --table CODE --seats 3` from `server/`, where `CODE` is the table's code from its link, or with three more phones. Note your hand. Restart the service from its Render dashboard (or redeploy it), wait for `/healthz`, and reload the phone: same seat, same hand. The log shows `table_restored`.
-6. After the next merge that deploys, check the Environment page still lists `DATABASE_URL`. A Blueprint sync should leave it alone, but Render's docs do not say so outright.
+6. A deploy by merge has kept `DATABASE_URL` each time so far. Render's docs do not promise that for a Blueprint sync, so after changing `render.yaml`, check the log line says `PostgresStore`.
 
 To switch it off, delete `DATABASE_URL` and deploy. Tables go back to memory; rows already written stay in Neon until the project is deleted.
 
