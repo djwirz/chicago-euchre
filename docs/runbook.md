@@ -5,7 +5,7 @@
 - The first visit after about fifteen quiet minutes takes about a minute while the server wakes.
 
 ## Releasing
-Merging to `main` should deploy once CI passes (`render.yaml`), but as of 2026-12-28 it does not. The likely cause, not confirmed, is that Render's GitHub app has no access to this repository. Until that is fixed, deploy by hand: **Manual Deploy → Deploy latest commit** on the service, then check that the live commit matches `main`. A deploy restarts the server; the store below keeps the tables. Do not deploy while a game is being played.
+Merging to `main` deploys once CI passes (`render.yaml`); seen working on 2026-12-28. Afterwards, check on the service that the live commit matches `main`. If nothing deployed, check that Render's GitHub app has access to this repository, and deploy by hand: **Manual Deploy → Deploy latest commit**. A deploy restarts the server; the store below keeps the tables. Do not merge while a game is being played.
 
 ## Setting it up (once)
 1. In the Render dashboard choose **New → Blueprint** and connect the `chicago-euchre` repository. Render reads `render.yaml`.
