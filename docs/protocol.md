@@ -57,6 +57,8 @@ A view never holds another seat's cards, the cards set aside by an alone swap, o
 **`rejected`** has `id`, `code` (`stale`, `illegal` or `not_started`) and `reason`, for showing to the player. Nothing changed.
 
 ## Close codes
+Before closing, the server sends `{"type": "closing", "code": …, "reason": …}`. The client acts on that message and closes its own end. It cannot count on the close frame: the live host's proxy drops the ones the server sends (ADR 0015).
+
 | Code | Meaning | What the client does |
 |---|---|---|
 | 1003, 1008, 1009 | Not a protocol message, too big, too many, or no `hello` in time | Reconnect with backoff |

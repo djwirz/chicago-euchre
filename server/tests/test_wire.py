@@ -11,7 +11,7 @@ from chicago_euchre_server import messages as m
 from chicago_euchre_server.bots import pick_request
 from chicago_euchre_server.tables import Tables
 
-from .helpers import Phone
+from .helpers import Phone, assert_closed
 
 
 def seat_four(tc: TestClient) -> tuple[list[Phone], str]:
@@ -151,6 +151,7 @@ def test_a_newer_connection_takes_the_seat_and_the_older_is_closed(tc: TestClien
         while True:
             older.client.receive()
     assert closed.value.code == 4001
+    assert older.client.closing and older.client.closing.code == 4001
     for p in (phones[0], phones[2], phones[3]):
         p.next_view()
     newer.drop()
@@ -172,6 +173,7 @@ def test_leaving_frees_the_seat_and_the_next_player_inherits_hand_and_score(
         while True:
             di.client.receive()
     assert closed.value.code == 4002
+    assert di.client.closing and di.client.closing.code == 4002
     for p in phones[:3]:
         assert p.next_view().players[3].name is None
     di.closed_by_server()
@@ -195,9 +197,7 @@ def test_a_fifth_player_is_turned_away(tc: TestClient) -> None:
         ws.send_text(
             json.dumps({"type": "hello", "v": 1, "token": None, "table": code, "name": "Fi"})
         )
-        with pytest.raises(WebSocketDisconnect) as closed:
-            ws.receive_text()
-    assert closed.value.code == 4003
+        assert_closed(ws, 4003)
     drop_all(phones)
 
 
@@ -217,9 +217,7 @@ def test_a_bad_first_message_closes_the_connection(
 ) -> None:
     with tc.websocket_connect("/ws") as ws:
         ws.send_text(json.dumps(message))
-        with pytest.raises(WebSocketDisconnect) as closed:
-            ws.receive_text()
-    assert closed.value.code == code
+        assert_closed(ws, code)
 
 
 @pytest.mark.parametrize(
@@ -255,6 +253,7 @@ def test_too_many_messages_in_a_burst_close_the_connection(tc: TestClient) -> No
         while True:
             ann.client.receive()
     assert closed.value.code == 1008
+    assert ann.client.closing and ann.client.closing.code == 1008
     ann.closed_by_server()
     drop_all(phones)
 

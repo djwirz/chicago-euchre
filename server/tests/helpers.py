@@ -7,6 +7,7 @@ import random
 from dataclasses import dataclass
 from typing import Any
 
+import pytest
 from chicago_euchre import (
     FOUR,
     Action,
@@ -23,6 +24,7 @@ from chicago_euchre import (
     shuffled_deck,
 )
 from starlette.testclient import WebSocketTestSession
+from starlette.websockets import WebSocketDisconnect
 
 from chicago_euchre_server import messages as m
 
@@ -60,6 +62,14 @@ def random_state(
     return state
 
 
+def assert_closed(ws: WebSocketTestSession, code: int) -> None:
+    """Told why in a message, then closed with the same code."""
+    assert m.Closing.model_validate_json(ws.receive_text()).code == code
+    with pytest.raises(WebSocketDisconnect) as closed:
+        ws.receive_text()
+    assert closed.value.code == code
+
+
 @dataclass
 class Client:
     """One phone, as the tests see it: JSON in and out of a test WebSocket."""
@@ -67,6 +77,7 @@ class Client:
     ws: WebSocketTestSession
     seen: list[dict[str, Any]]
     view: m.View | None = None
+    closing: m.Closing | None = None
     sent: int = 0
 
     def hello(self, name: str, table: str | None = None, token: str | None = None) -> None:
@@ -76,10 +87,14 @@ class Client:
         self.ws.send_text(json.dumps(message))
 
     def receive(self) -> m.View | m.Rejected:
-        """The next server message, checked against the schema."""
-        raw = self.ws.receive_text()
-        self.seen.append(json.loads(raw))
-        message = m.server_message.validate_json(raw)
+        """The next view or refusal, checked against the schema. A `closing` is kept aside."""
+        while True:
+            raw = self.ws.receive_text()
+            self.seen.append(json.loads(raw))
+            message = m.server_message.validate_json(raw)
+            if not isinstance(message, m.Closing):
+                break
+            self.closing = message
         if isinstance(message, m.View):
             self.view = message
         return message

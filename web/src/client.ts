@@ -1,6 +1,6 @@
 // The table client: one WebSocket, the latest view, one request at a time (docs/protocol.md).
 // No DOM here. It never works out legality or scores; it keeps what the server sent.
-import type { Bid, Card, Rejected, View } from './protocol.ts';
+import type { Bid, Card, Closing, Rejected, View } from './protocol.ts';
 
 export type Status =
   | 'connecting'
@@ -151,10 +151,19 @@ export class TableClient {
 
   private receive(data: unknown): void {
     if (typeof data !== 'string') return;
-    let message: View | Rejected;
+    let message: View | Rejected | Closing;
     try {
-      message = JSON.parse(data) as View | Rejected;
+      message = JSON.parse(data) as View | Rejected | Closing;
     } catch {
+      return;
+    }
+    if (message.type === 'closing') {
+      // The live host's proxy drops the server's close frame, so close from this end (ADR 0015).
+      const socket = this.socket;
+      this.socket = null;
+      this.pending = null;
+      socket?.close();
+      this.closed(message.code);
       return;
     }
     if (message.type === 'view') {

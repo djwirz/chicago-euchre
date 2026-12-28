@@ -89,9 +89,16 @@ class Connection:
             while True:
                 item = await self.outbox.get()
                 if isinstance(item, Close):
-                    await self.socket.close(item.code, item.reason)
+                    await hang_up(self.socket, item.code, item.reason)
                     return
                 await self.socket.send_text(item)
+
+
+async def hang_up(socket: WebSocket, code: int, reason: str) -> None:
+    """Say why, then close. The message is what gets through a proxy (ADR 0015)."""
+    why = messages.Closing(type="closing", code=code, reason=reason)
+    await socket.send_text(why.model_dump_json())
+    await socket.close(code, reason)
 
 
 def broadcast(table: Table, *, asker: Player | None = None, ack: str | None = None) -> None:
@@ -245,7 +252,7 @@ def create_app(
     async def ws(socket: WebSocket) -> None:
         await socket.accept()
         if len(open_sockets) >= MAX_CONNECTIONS:
-            await socket.close(TRY_LATER, "server busy")
+            await hang_up(socket, TRY_LATER, "server busy")
             return
         open_sockets.add(socket)
         connection = Connection(socket)
@@ -288,7 +295,7 @@ def create_app(
                 await writer
             else:
                 with suppress(RuntimeError, WebSocketDisconnect):
-                    await socket.close(close.code, close.reason)
+                    await hang_up(socket, close.code, close.reason)
         except WebSocketDisconnect:
             if player:
                 registry.counts["disconnects"] += 1
